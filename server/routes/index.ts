@@ -1,19 +1,19 @@
 import type { Express } from "express";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type IncomingMessage } from "node:http";
 import session from 'express-session';
 import rateLimit from "express-rate-limit";
 import { WebSocketServer } from 'ws';
 
-import { setupSession, registerAuthRoutes, validateCsrf, isAccountBanned, createCsrfToken } from "../auth";
-import { staffOnly, sendApiNotFound, isStaffUser } from "../middleware/auth";
-import { staffNetworkGuard, staffNetworkAllowed } from "../middleware/staff-network";
+import { setupSession, registerAuthRoutes, validateCsrf, createCsrfToken } from "../auth";
+import { staffOnly, sendApiNotFound } from "../middleware/auth";
+import { staffNetworkGuard } from "../middleware/staff-network";
 import { clientIpOf } from "../middleware/client-ip";
 import { staffAssetGuard, isStaffAssetPath } from "../staff-assets";
 import { storage } from "../storage";
-import { addConnection, removeConnection, socketCount, startHeartbeat, MAX_SOCKETS_PER_USER } from "../services/websocket";
-import { passwordStamp } from "../utils/password-hash";
+import { addConnection, removeConnection, socketCount, startHeartbeat, MAX_SOCKETS_PER_USER, setSocketValidator, revalidateAllSockets, type SocketInfo } from "../services/websocket";
+import { createSocketValidator, socketDenial } from "../middleware/socket-session";
 import { isAllowedOrigin } from "../utils/origins";
-import { banCheckMiddleware } from "../middleware/ban-check";
+import { banCheckMiddleware, deviceIdFor } from "../middleware/ban-check";
 import { createUploadsHandler } from "../uploads-serving";
 
 // Feature Routes
@@ -318,8 +318,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // The server never reads client frames, so 64 KiB is plenty (the ws default would buffer up to 100 MiB).
     const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     wss.on('error', (err) => logger.error('security', "[WS] server error", err));
-    // SEC-019: heartbeat (dead / non-answering / non-reading sockets are terminated)
-    startHeartbeat(wss);
+    // SEC-019: heartbeat (dead / non-answering / non-reading sockets are terminated). SEC-022: every round
+    // re-validates each socket's session, and personal events are only sent to sockets that are still valid.
+    setSocketValidator(createSocketValidator(storage.sessionStore));
+    startHeartbeat(wss, revalidateAllSockets);
+    // Client address and device id of an accepted upgrade, for the connection handler
+    const upgradeClients = new WeakMap<IncomingMessage, SocketInfo>();
 
     httpServer.on('upgrade', (req, socket, head) => {
         // Any throw in here would be an uncaught exception, so everything is guarded.
@@ -355,20 +359,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         sessionParser(req as any, {} as any, async () => {
             try {
                 const currentSession = (req as any).session;
-                const userId = currentSession?.passport?.user;
+                const userId = Number(currentSession?.passport?.user);
                 if (!userId) return reject('401 Unauthorized');
-                // Same checks as for HTTP requests: the session must belong to the current password and the
-                // account must not be banned or deleted.
-                const user = await storage.getUser(userId);
-                if (!user || currentSession.authStamp !== passwordStamp(user.password) || (await isAccountBanned(user))) {
-                    return reject('401 Unauthorized');
+                // SEC-022: the same checks as an HTTP request with this session (password stamp, account
+                // exists and is not banned, idle timeout, IP/device bans, staff IP allowlist), see socket-session.ts.
+                const client = { sessionId: (req as any).sessionID as string, ip: clientIpOf(app, req), deviceId: deviceIdFor(req) };
+                const denial = await socketDenial(userId, currentSession, client);
+                if (denial) {
+                    return reject(denial.status === 401 ? '401 Unauthorized' : '403 Forbidden');
                 }
-                // Staff sockets carry staff events (new reports, private communities): admin IP allowlist (SEC-012)
-                if (isStaffUser(user) && !(await staffNetworkAllowed(clientIpOf(app, req)))) {
-                    return reject('403 Forbidden');
-                }
+                upgradeClients.set(req, client);
                 // SEC-019: bounded number of sockets per account
-                if (socketCount(user.id) >= MAX_SOCKETS_PER_USER) {
+                if (socketCount(userId) >= MAX_SOCKETS_PER_USER) {
                     return reject('429 Too Many Requests');
                 }
                 wss.handleUpgrade(req, socket, head, (ws) => {
@@ -383,7 +385,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     wss.on('connection', (ws, req: any) => {
         const currentSession = req.session;
-        const userId = currentSession?.passport?.user;
+        const userId = Number(currentSession?.passport?.user);
 
         // A protocol error from the client (bad opcode, oversized frame, …) must only close this socket.
         // Without a listener ws re-emits it as an uncaught exception.
@@ -405,7 +407,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
 
         // One entry per tab: closing one tab only removes that socket
-        addConnection(userId, ws, req.sessionID);
+        addConnection(userId, ws, upgradeClients.get(req) ?? { sessionId: req.sessionID });
 
         ws.on('close', () => {
             removeConnection(userId, ws);

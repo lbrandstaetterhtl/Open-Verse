@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import type { IncomingHttpHeaders } from "node:http";
 import { db } from "../db";
 import { bans, users } from "@shared/schema";
 import { eq, and, or, gt, sql } from "drizzle-orm";
@@ -16,7 +17,9 @@ const DEVICE_ID = /^[a-f0-9]{32}$/;
 // Long enough to keep a device ban useful, short enough not to be a long-term tracking id.
 const DEVICE_COOKIE_MAX_AGE_MS = 180 * 24 * 3600 * 1000;
 
-function readCookie(req: Request, name: string): string | undefined {
+type WithHeaders = { headers: IncomingHttpHeaders };
+
+function readCookie(req: WithHeaders, name: string): string | undefined {
   const header = req.headers.cookie;
   if (!header) return undefined;
   for (const part of header.split(";")) {
@@ -34,7 +37,7 @@ function readCookie(req: Request, name: string): string | undefined {
 }
 
 /** The browser's device id, if it has one. Anonymous browsing never creates one. */
-export function deviceIdFor(req: Request): string | undefined {
+export function deviceIdFor(req: WithHeaders): string | undefined {
   const existing = readCookie(req, DEVICE_COOKIE);
   return existing && DEVICE_ID.test(existing) ? existing : undefined;
 }
@@ -49,6 +52,55 @@ export function issueDeviceId(req: Request, res: Response): string {
   return id;
 }
 
+export interface BanDenial {
+  error: string;
+  code: "IP_BANNED" | "DEVICE_BANNED" | "ACCOUNT_BANNED";
+}
+
+/**
+ * The active IP, device and account bans that apply to a client. Used for HTTP requests (banCheckMiddleware)
+ * and for WebSocket upgrades and their re-validation (SEC-022). A database error is thrown.
+ */
+export async function checkBans(client: { ip: string; deviceId?: string; userId?: number }): Promise<{ denial: BanDenial | null; shadow: boolean }> {
+  const { ip, deviceId, userId } = client;
+  const activeBans = await db.select()
+    .from(bans)
+    .where(and(
+      eq(bans.isActive, 1),
+      or(
+        eq(bans.ipAddress, ip),
+        deviceId ? eq(bans.deviceFingerprint, deviceId) : sql`1=0`,
+        userId ? eq(bans.userId, userId) : sql`1=0`
+      ),
+      or(
+        eq(bans.isPermanent, 1),
+        gt(bans.expiresAt, new Date())
+      )
+    ));
+
+  if (activeBans.length === 0) return { denial: null, shadow: false };
+
+  // IP Ban
+  if (activeBans.some((b: any) => b.banType === 'ip' && b.ipAddress === ip)) {
+    return { denial: { error: "Access denied (IP ban)", code: "IP_BANNED" }, shadow: false };
+  }
+
+  // Hardware Ban
+  if (deviceId && activeBans.some((b: any) => b.banType === 'hardware' && b.deviceFingerprint === deviceId)) {
+    return { denial: { error: "This device is banned", code: "DEVICE_BANNED" }, shadow: false };
+  }
+
+  // Account Ban
+  if (userId) {
+    const userBan = activeBans.find((b: any) => b.userId === userId && (b.banType === 'account' || b.banType === 'shadow'));
+    if (userBan) {
+      if (userBan.isShadow) return { denial: null, shadow: true };
+      return { denial: { error: "This account is banned", code: "ACCOUNT_BANNED" }, shadow: false };
+    }
+  }
+  return { denial: null, shadow: false };
+}
+
 export async function banCheckMiddleware(req: Request, res: Response, next: NextFunction) {
   // Logging out is always allowed (also for frozen or banned clients).
   if (req.path === "/api/logout") return next();
@@ -58,44 +110,9 @@ export async function banCheckMiddleware(req: Request, res: Response, next: Next
   const deviceId = deviceIdFor(req);
 
   try {
-    const activeBans = await db.select()
-      .from(bans)
-      .where(and(
-        eq(bans.isActive, 1),
-        or(
-          eq(bans.ipAddress, ip),
-          deviceId ? eq(bans.deviceFingerprint, deviceId) : sql`1=0`,
-          userId ? eq(bans.userId, userId) : sql`1=0`
-        ),
-        or(
-          eq(bans.isPermanent, 1),
-          gt(bans.expiresAt, new Date())
-        )
-      ));
-
-    if (activeBans.length > 0) {
-      // IP Ban
-      if (activeBans.some((b: any) => b.banType === 'ip' && b.ipAddress === ip)) {
-        return res.status(403).json({ error: "Access denied (IP ban)", code: "IP_BANNED" });
-      }
-
-      // Hardware Ban
-      if (deviceId && activeBans.some((b: any) => b.banType === 'hardware' && b.deviceFingerprint === deviceId)) {
-        return res.status(403).json({ error: "This device is banned", code: "DEVICE_BANNED" });
-      }
-
-      // Account Ban
-      if (userId) {
-        const userBan = activeBans.find((b: any) => b.userId === userId && (b.banType === 'account' || b.banType === 'shadow'));
-        if (userBan) {
-          if (userBan.isShadow) {
-            (req as any).isShadowBanned = true;
-          } else {
-            return res.status(403).json({ error: "This account is banned", code: "ACCOUNT_BANNED" });
-          }
-        }
-      }
-    }
+    const { denial, shadow } = await checkBans({ ip, deviceId, userId });
+    if (denial) return res.status(403).json(denial);
+    if (shadow) (req as any).isShadowBanned = true;
 
     if (userId) {
       const [user] = await db.select({ isFrozen: users.isFrozen, frozenUntil: users.frozenUntil })
