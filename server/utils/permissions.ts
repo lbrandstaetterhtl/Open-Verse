@@ -14,6 +14,38 @@ export const canDeleteContent = (requestingUser: any, authorId: number, targetUs
 };
 
 /**
+ * SEC-006: site-wide content and community moderation (deleting others' posts/comments, staff powers inside
+ * communities, reading private communities and shadow-banned content) is a group permission, not the bare
+ * admin role: owners, and admins whose group holds "reports" (the content-moderation permission, the same one
+ * the reports queue and POST /api/admin/bulk/posts need). An admin without that permission is an ordinary user here.
+ */
+export const CONTENT_MODERATION_PERMISSION = "reports";
+
+export async function canActAsCommunityStaff(user: any): Promise<boolean> {
+    if (!user) return false;
+    if (user.role === "owner") return true;
+    if (user.role !== "admin") return false;
+    return (await permissionsOf(user)).has(CONTENT_MODERATION_PERMISSION);
+}
+
+/**
+ * SEC-006/SEC-013: may `actor` delete content written by `author`? Authors always may delete their own content.
+ * Everybody else needs content-moderation rights (canActAsCommunityStaff) and the account hierarchy of SEC-002:
+ * owners' content only by owners, an admin's content only by staff holding every permission that admin holds.
+ * `author` is the author's current row (undefined for deleted accounts: then only the moderation right counts).
+ */
+export async function mayDeleteContent(
+    actor: any,
+    author: { id: number; role: string; adminGroupId?: number | null } | null | undefined,
+): Promise<boolean> {
+    if (!actor) return false;
+    if (author && author.id === actor.id) return true;
+    if (!(await canActAsCommunityStaff(actor))) return false;
+    if (!author || actor.role === "owner") return true;
+    return (await accountActionDenial(actor, author, "edit")) === null;
+}
+
+/**
  * Admin group permissions. Must match the ids offered by the admin UI
  * (client/src/components/admin/GroupsManagement.tsx AVAILABLE_PERMISSIONS) and the `permission` of the
  * sidebar entries (client/src/components/layout/AppSidebar.tsx).
