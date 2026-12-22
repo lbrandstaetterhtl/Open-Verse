@@ -38,7 +38,7 @@ nano .env
 >   ```bash
 >   openssl rand -hex 32
 >   ```
-> - `TRUST_PROXY=true` (da Nginx als Reverse Proxy läuft)
+> - `TRUST_PROXY=true` (Nginx auf demselben Host bzw. im Compose-Netz; siehe [Client-IP und `TRUST_PROXY`](#-nginx-als-reverse-proxy-docker))
 >
 > Platzhalter aus `.env.example` (`change-me-…`) oder zu kurze Werte verhindern den Start nicht, aber die App
 > meldet sie bei jedem Start: `docker compose logs app | grep -i "weak secret"`.
@@ -267,7 +267,20 @@ E2E_BASE_URL=http://127.0.0.1:5000 E2E_ADMIN_USER=<owner> E2E_ADMIN_PASSWORD=<pa
 ## 🌐 Nginx als Reverse Proxy (Docker)
 
 > [!TIP]
-> Wenn Nginx auf demselben Host läuft, in `docker-compose.yml` den Port auf `"127.0.0.1:5000:5000"` setzen. Sonst ist Port 5000 von außen direkt erreichbar, und Clients können über einen gefälschten `X-Forwarded-For`-Header die IP-basierten Limits umgehen.
+> Wenn Nginx auf demselben Host läuft, in `.env` `APP_BIND_ADDRESS=127.0.0.1` setzen und `docker compose up -d`
+> ausführen: dann ist Port 5000 nur noch über Nginx erreichbar.
+
+**Client-IP und `TRUST_PROXY`:** Die App glaubt `X-Forwarded-For`/`X-Forwarded-Proto` nur von Adressen, denen
+`TRUST_PROXY` vertraut. `TRUST_PROXY=true` heißt: Loopback und im Container das eigene Compose-Netz (Nginx auf dem
+Host kommt über `127.0.0.1:5000` als Gateway dieses Netzes an, ein Proxy-Container im selben Netz ebenso) –
+keine anderen privaten Adressen mehr. Ohne weitere Einstellung veröffentlicht Compose Port 5000 nur über IPv4
+(`APP_BIND_ADDRESS`, Standard `0.0.0.0`): direkte Aufrufe von `http://<server>:5000` funktionieren weiter und
+kommen mit ihrer echten Adresse an, können sie also nicht fälschen. Über IPv6 ist Port 5000 nicht mehr direkt
+erreichbar (dort hätte der `docker-proxy` jeden Client als Gateway weitergereicht). Ein Proxy auf einem **anderen**
+Rechner braucht seine Adresse in `TRUST_PROXY` (z. B. `TRUST_PROXY=10.0.0.5`). Docker Desktop, rootless Docker und
+ein Docker-Daemon mit `"iptables": false` reichen alle Clients über den `docker-proxy` weiter: dort
+`APP_BIND_ADDRESS=127.0.0.1` mit Proxy auf dem Host verwenden. Beim Start steht im Log, welchen Adressen die App
+vertraut: `docker compose exec app grep -i "trusted proxies" /app/logs/system.log`.
 
 ```nginx
 server {

@@ -17,23 +17,20 @@ import { requestLoggerMiddleware } from "./middleware/request-logger";
 import { globalErrorHandler } from "./middleware/error-handler";
 import { dbLogger } from "./logger/service-loggers";
 import { isAllowedOrigin } from "./utils/origins";
+import { trustProxySetting } from "./middleware/trust-proxy";
 
 
 const app = express();
 app.use(compression());
 
-// PRODUCTION SECURITY [SEC-001]: Which X-Forwarded-For / X-Forwarded-Proto headers to believe (req.ip,
-// req.secure, Secure cookies, rate limits, IP bans).
-//   TRUST_PROXY=true  -> only proxies on loopback / private / link-local addresses (nginx on the host or in the
-//                        docker network). A client that connects to port 5000 directly from the internet cannot
-//                        choose its own address with X-Forwarded-For.
+// Which X-Forwarded-For / X-Forwarded-Proto headers to believe (req.ip, req.secure, Secure cookies, rate limits,
+// IP bans, admin IP allowlist). SEC-003: TRUST_PROXY=true trusts loopback and, inside a container, only the
+// container's own network (the docker host's port forwarding and proxy containers), never other private
+// addresses; see server/middleware/trust-proxy.ts and .env.example.
 //   TRUST_PROXY=<n>   -> exactly n proxy hops; TRUST_PROXY=<list> -> those addresses/subnets (express syntax).
-const trustProxy = process.env.TRUST_PROXY?.trim();
-if (trustProxy === "true") {
-  app.set("trust proxy", "loopback, linklocal, uniquelocal");
-} else if (trustProxy && trustProxy !== "false") {
-  app.set("trust proxy", /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
-}
+const trustProxy = trustProxySetting(process.env.TRUST_PROXY);
+if (trustProxy !== false) app.set("trust proxy", trustProxy);
+logger.info('system', "Trusted proxies (X-Forwarded-For)", { trustProxy: trustProxy === false ? "none" : String(trustProxy) });
 
 // SECURITY-FIX [SEC-001]: Security headers, one policy for every response (app document, API, uploads).
 const isDevelopment = process.env.NODE_ENV === "development";

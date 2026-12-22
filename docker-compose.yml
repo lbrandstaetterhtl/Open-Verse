@@ -105,7 +105,11 @@ services:
       # Persist user-uploaded files
       - uploads_data:/app/uploads
     ports:
-      - "5000:5000"
+      # IPv4 only (SEC-003). A bare "5000:5000" also listens on IPv6, where docker-proxy forwards every client
+      # from the bridge gateway, the address the app trusts as the docker host (TRUST_PROXY=true).
+      # With nginx (or another proxy) on this host set APP_BIND_ADDRESS=127.0.0.1 in .env: then only the proxy
+      # reaches the app. The default keeps port 5000 reachable directly over IPv4.
+      - "${APP_BIND_ADDRESS:-0.0.0.0}:5000:5000"
     logging: *default-logging
     networks:
       - open-verse-net
