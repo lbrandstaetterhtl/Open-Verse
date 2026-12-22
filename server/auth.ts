@@ -228,7 +228,9 @@ export function setupSession(app: Express, sessionParser: any, needsSession: (re
           return done(null, false, { message: "Invalid username or password" });
         }
 
-        // Account ban (bans table; temporary bans end once they expired)
+        // Account ban (bans table; temporary bans end once they expired). Only a browser that signed in to this
+        // account before learns about the ban; anyone else gets the answer for a wrong password, so guessing the
+        // password of a banned account does not reveal when the guess was right (SEC-036).
         if (await isAccountBanned(user)) {
           recordLoginFailure(attempt);
           logger.authEvent({
@@ -238,7 +240,7 @@ export function setupSession(app: Express, sessionParser: any, needsSession: (re
             reason: 'banned_karma',
           });
           return done(null, false, {
-            message: "Your account has been banned. Please contact support.",
+            message: attempt.knownDevice ? "Your account has been banned. Please contact support." : "Invalid username or password",
           });
         }
         recordLoginSuccess(attempt);

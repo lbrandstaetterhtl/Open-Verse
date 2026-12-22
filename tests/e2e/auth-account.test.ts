@@ -345,9 +345,13 @@ describe("AUTH login", () => {
   test("an account with an active account ban cannot log in and its session dies", async () => {
     const u = await makeUser("negkarma");
     await expectStatus(await admin.post("/api/admin/bans", { ban_type: "account", user_id: u.id, reason: "e2e", duration_hours: 1 }), 200);
-    const res = await freshClient().login(u.username, u.password);
+    // The ban notice goes to the account's own browser only (SEC-036); others get the generic answer
+    const res = await u.client.login(u.username, u.password);
     assert.equal(res.status, 401);
     assert.match(await res.text(), /banned/i);
+    const other = await freshClient().login(u.username, u.password);
+    assert.equal(other.status, 401);
+    assert.match(await other.text(), /Invalid username or password/);
     assert.equal((await u.client.get("/api/user")).status, 401, "existing session must be invalidated");
   });
 
