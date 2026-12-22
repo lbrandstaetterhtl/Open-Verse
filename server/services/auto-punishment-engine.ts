@@ -28,6 +28,12 @@ type Subject =
   | { kind: "source"; key: string; ip?: string; deviceId?: string };
 
 const ACCOUNT_ACTIONS = new Set(["warn", "freeze", "shadow_ban", "temp_ban", "permanent_ban"]);
+const SOURCE_ACTIONS = new Set(["ip_ban", "hardware_ban"]);
+
+// Anomaly severities, and the rule thresholds the schema allows (low/medium/high/critical) on the same scale
+// (SEC-046: low/medium used to fall back to "warning").
+const ANOMALY_SEVERITY: Record<string, number> = { debug: 0, info: 1, warning: 2, high: 3, critical: 4 };
+const RULE_THRESHOLD: Record<string, number> = { low: 1, info: 1, medium: 2, warning: 2, high: 3, critical: 4 };
 // An address a staff account signed in from within this time is never banned automatically.
 const STAFF_ADDRESS_MEMORY_MS = 30 * 24 * 3600 * 1000;
 // Upper bound for rows scanned when matching source anomalies / executions by their stored source key
@@ -111,22 +117,12 @@ class AutoPunishmentEngine {
   ): Promise<void> {
     const userId = userIdOf(subject);
 
-    if (subject.kind === "source" && ACCOUNT_ACTIONS.has(rule.action)) {
-      apLogger.ruleEvaluated(rule.name, undefined, 'skip', `Account action ${rule.action} on an anomaly about a source (${subject.key}), not an account`);
+    const anomalySeverity = ANOMALY_SEVERITY[anomaly.severity] ?? 0;
+    const thresholdSeverity = RULE_THRESHOLD[rule.severityThreshold];
+    if (thresholdSeverity === undefined) {
+      apLogger.ruleEvaluated(rule.name, userId, 'skip', `Unknown severity threshold ${rule.severityThreshold}`);
       return;
     }
-
-    // APE-FIX [SEV-001]: High-Resolution Severity Comparison
-    const severityOrder: Record<string, number> = {
-      debug:    0,
-      info:     1,
-      warning:  2,
-      high:     3,
-      critical: 4,
-    };
-
-    const anomalySeverity = severityOrder[anomaly.severity] ?? 0;
-    const thresholdSeverity = severityOrder[rule.severityThreshold] ?? 2;
 
     if (anomalySeverity < thresholdSeverity) {
       apLogger.ruleEvaluated(rule.name, userId, 'skip', `Severity ${anomaly.severity} < ${rule.severityThreshold}`);
@@ -157,8 +153,12 @@ class AutoPunishmentEngine {
         return;
       }
 
-      if (rule.action === 'ip_ban' && subject.kind === "source" && subject.ip && await this.isStaffAddress(subject.ip)) {
-        apLogger.ruleEvaluated(rule.name, undefined, 'skip', 'A staff account signed in from this address recently');
+      // An action that cannot be carried out for this anomaly is booked as a failure with a fixed code (and
+      // the anomaly stays open), never as a success (SEC-046).
+      const blocked = await this.blockedReason(rule.action, subject);
+      if (blocked) {
+        apLogger.ruleEvaluated(rule.name, userId, 'skip', `Not executed: ${blocked}`);
+        await this.recordExecution(rule, anomaly, subject, { success: false, errorMessage: blocked });
         return;
       }
 
@@ -175,6 +175,22 @@ class AutoPunishmentEngine {
       apLogger.ruleEvaluated(rule.name, userId, 'execute', `Action: ${rule.action}`);
       await this.executeAction(rule, anomaly, subject);
     });
+  }
+
+  /**
+   * Why an action cannot run for this subject: account actions need an account (SEC-001: never applied to
+   * source anomalies), ip_ban needs the source address, hardware_ban the source device; addresses staff signed
+   * in from are protected. Null when it can run.
+   */
+  private async blockedReason(action: string, subject: Subject): Promise<string | null> {
+    if (ACCOUNT_ACTIONS.has(action)) return subject.kind === "account" ? null : "NOT_APPLICABLE";
+    if (!SOURCE_ACTIONS.has(action)) return "UNSUPPORTED_ACTION";
+    if (action === "ip_ban") {
+      const ip = subject.kind === "source" ? subject.ip : undefined;
+      if (!ip) return "NO_TARGET";
+      return (await this.isStaffAddress(ip)) ? "STAFF_PROTECTED" : null;
+    }
+    return subject.kind === "source" && subject.deviceId ? null : "NO_TARGET";
   }
 
   private async inCooldown(rule: typeof autoPunishmentRules.$inferSelect, subject: Subject): Promise<boolean> {
@@ -302,38 +318,45 @@ class AutoPunishmentEngine {
           break;
         }
 
-        case 'ip_ban': {
-          const ip = subject.kind === "source" ? subject.ip : undefined;
-          if (ip) {
-            // One active ban per address is enough
-            const [active] = await db.select({ id: bans.id }).from(bans)
-              .where(and(
-                eq(bans.banType, 'ip'),
-                eq(bans.ipAddress, ip),
-                eq(bans.isActive, 1),
-                or(eq(bans.isPermanent, 1), gt(bans.expiresAt, new Date()))
-              ))
-              .limit(1);
-            if (active) {
-              banId = active.id;
-              break;
-            }
-            const [ipBan] = await db.insert(bans).values({
-              banType: 'ip',
-              ipAddress: ip,
-              reason: rule.actionReason,
-              severity: 'high',
-              isPermanent: expiresAtDate ? 0 : 1,
-              expiresAt: expiresAtDate,
-              createdByType: 'auto_punishment',
-              anomalyId: anomaly.id || null,
-              createdAt: new Date(),
-              updatedAt: new Date()
-            }).returning();
-            banId = ipBan.id;
+        case 'ip_ban':
+        case 'hardware_ban': {
+          // blockedReason made sure the source has the address / device id
+          const isIp = rule.action === 'ip_ban';
+          const target = subject.kind === "source" ? (isIp ? subject.ip : subject.deviceId) : undefined;
+          if (!target) throw new Error(`${rule.action} without a target`);
+          const targetColumn = isIp ? bans.ipAddress : bans.deviceFingerprint;
+          // One active ban per address / device is enough
+          const [active] = await db.select({ id: bans.id }).from(bans)
+            .where(and(
+              eq(bans.banType, isIp ? 'ip' : 'hardware'),
+              eq(targetColumn, target),
+              eq(bans.isActive, 1),
+              or(eq(bans.isPermanent, 1), gt(bans.expiresAt, new Date()))
+            ))
+            .limit(1);
+          if (active) {
+            banId = active.id;
+            break;
           }
+          const [sourceBan] = await db.insert(bans).values({
+            banType: isIp ? 'ip' : 'hardware',
+            ipAddress: isIp ? target : null,
+            deviceFingerprint: isIp ? null : target,
+            reason: rule.actionReason,
+            severity: 'high',
+            isPermanent: expiresAtDate ? 0 : 1,
+            expiresAt: expiresAtDate,
+            createdByType: 'auto_punishment',
+            anomalyId: anomaly.id || null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }).returning();
+          banId = sourceBan.id;
           break;
         }
+
+        default:
+          throw new Error(`unsupported action ${rule.action}`);
       }
 
       if (anomaly.id) {
@@ -350,18 +373,26 @@ class AutoPunishmentEngine {
     }
 
     apLogger.actionExecuted(rule.name, rule.action, userId, success);
+    await this.recordExecution(rule, anomaly, subject, { success, banId, errorMessage });
+  }
 
+  private async recordExecution(
+    rule: typeof autoPunishmentRules.$inferSelect,
+    anomaly: AnomalyContext,
+    subject: Subject,
+    result: { success: boolean; banId?: number; errorMessage?: string }
+  ): Promise<void> {
     await db.insert(autoPunishmentExecutions).values({
       ruleId: rule.id,
       ruleName: rule.name,
       anomalyId: anomaly.id || null,
-      userId: userId ?? null,
-      banId: banId || null,
+      userId: userIdOf(subject) ?? null,
+      banId: result.banId || null,
       actionTaken: rule.action,
       // `target` is the subject key; cooldowns for source subjects (no account) match on it.
       actionDetail: JSON.stringify({ reason: rule.actionReason, target: subject.key }),
-      success: success ? 1 : 0,
-      errorMessage: errorMessage || null,
+      success: result.success ? 1 : 0,
+      errorMessage: result.errorMessage || null,
       createdAt: new Date(),
     });
   }

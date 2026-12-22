@@ -49,29 +49,17 @@ const DEFAULT_RULES = [
     cooldownHours: 12,
     createdBy: null,
   },
-  {
-    name: "API-Abuse → Shadowban",
-    description: "Shadowbannt bei schwerem API-Missbrauch",
-    isActive: 1,
-    anomalyType: "api_abuse",
-    severityThreshold: "high",
-    action: "shadow_ban",
-    actionDurationHours: 12,
-    actionReason: "API-Missbrauch erkannt.",
-    escalateAfterCount: 3, // War 2 -> 3
-    escalationWindowHours: 2,
-    cooldownHours: 24,
-    createdBy: null,
-  },
 ];
 
 /**
  * Former default rules that must not run any more. "Brute Force → Account einfrieren" froze the ATTACKED
  * account: failed logins are sent by anyone for any account name, so it let anonymous users freeze any account,
  * owners included (SEC-001). Brute force is now an anomaly about the source and acted on by the IP-ban rule.
+ * "API-Abuse → Shadowban" waits for api_abuse anomalies, which nothing creates (no activity is logged with
+ * category "api"), so it could never run and only suggested a protection that does not exist (SEC-046).
  * The rows stay (history, executions refer to them); they are only switched off.
  */
-const RETIRED_RULES = ["Brute Force → Account einfrieren"];
+const RETIRED_RULES = ["Brute Force → Account einfrieren", "API-Abuse → Shadowban"];
 
 export async function seedDefaultRules(): Promise<void> {
   try {
