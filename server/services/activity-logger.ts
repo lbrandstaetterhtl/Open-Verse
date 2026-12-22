@@ -25,6 +25,40 @@ export interface LogEntry {
   req?: Request;
 }
 
+/** Targets whose text is user content (posts may be in private communities, deleted by their author, …). */
+const CONTENT_TARGETS = new Set(["Post", "Comment"]);
+/** Fields of a post/comment that are safe to keep in the log: ids, kind, flags, times. */
+const CONTENT_META_KEYS = new Set([
+  "id", "authorId", "postId", "parentId", "communityId", "category", "mediaType", "isPinned", "isLocked",
+  "createdAt", "updatedAt",
+]);
+
+/**
+ * SEC-024: the activity log keeps no post or comment text. For content targets, old/new values are reduced to
+ * their ids and metadata, and text fields to their length ("<field>Length"); a comment's label (an excerpt of
+ * its text) is dropped. Post titles stay as the label so staff can tell which post an entry is about.
+ */
+export function withoutContentText(entry: LogEntry): LogEntry {
+  if (!entry.targetType || !CONTENT_TARGETS.has(entry.targetType)) return entry;
+  const summarise = (value: unknown): unknown => {
+    if (value === undefined || value === null) return value;
+    if (typeof value === "string") return { textLength: value.length };
+    if (typeof value !== "object" || Array.isArray(value)) return null;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (CONTENT_META_KEYS.has(k)) out[k] = v;
+      else if (typeof v === "string") out[`${k}Length`] = v.length;
+    }
+    return out;
+  };
+  return {
+    ...entry,
+    oldValue: summarise(entry.oldValue),
+    newValue: summarise(entry.newValue),
+    targetLabel: entry.targetType === "Comment" ? undefined : entry.targetLabel,
+  };
+}
+
 class ActivityLoggerService {
   private queue: LogEntry[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
@@ -57,7 +91,7 @@ class ActivityLoggerService {
       });
       return;
     }
-    this.queue.push(entry);
+    this.queue.push(withoutContentText(entry));
 
     // Critical Events sofort flushen
     if (entry.severity === 'critical' || entry.severity === 'error' || this.queue.length >= this.BATCH_SIZE) {

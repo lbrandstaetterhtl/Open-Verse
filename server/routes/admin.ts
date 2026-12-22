@@ -507,8 +507,9 @@ router.get("/logs/export", hasPermission("logs"), async (req, res) => {
         const format = req.query.format === "csv" ? "csv" : "json";
 
         if (format === "csv") {
+            // SECURITY [SEC-024]: the same redaction as the JSON answer (emails/IPs in texts, masked addresses)
             const header = "ID,Timestamp,Admin,Action,Category,Target,Description,Severity,Status\n";
-            const rows = pagedLogs.map((l: any) => [
+            const rows = pagedLogs.map(toAdminLogRow).map((l: ReturnType<typeof toAdminLogRow>) => [
                 l.id, l.createdAt, l.userUsername || (l.userId ? `#${l.userId}` : ""), l.action, l.category,
                 [l.targetType, l.targetLabel || l.targetId].filter(Boolean).join(" "), l.description, l.severity, l.status,
             ].map(csvField).join(",")).join("\n");
