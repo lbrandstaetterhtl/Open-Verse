@@ -306,7 +306,8 @@
       "report_rejected": "Your report was rejected",
       "system_announcement": "System Announcement: {{name}}",
       "action": "{{actor}} performed an action",
-      "welcome": "Welcome to Osiris! We are glad you are here."
+      "welcome": "Welcome to Osiris! We are glad you are here.",
+      "community_invite": "{{actor}} invited you to join {{name}}"
     },
     "pref": {
       "social_header": "Social Interactions",
@@ -466,7 +467,10 @@
       "privacy_mode": "Privacy Mode",
       "restricted": "Restricted",
       "open_access": "Open Access",
-      "join_circle": "Join the Circle"
+      "join_circle": "Join the Circle",
+      "accept_invite": "Accept invitation",
+      "decline_invite": "Decline invitation",
+      "invite_declined": "Invitation declined"
     }
   },
   "mod_panel": {
@@ -539,7 +543,7 @@
       "invite_button": "Invite User",
       "invite_dialog": {
         "title": "Invite User",
-        "desc": "Search for a user to add them directly to the community."
+        "desc": "Search for a user to invite. They become a member once they accept."
       },
       "table": {
         "user": "User",
@@ -563,7 +567,9 @@
       "no_rights": "You can't change anything else for this person.",
       "banned_since": "Banned since {{date}}",
       "ban_dialog_title": "Ban {{name}}?",
-      "ban_dialog_desc": "They will be removed from the community and can't join again until you lift the ban."
+      "ban_dialog_desc": "They will be removed from the community and can't join again until you lift the ban.",
+      "invite_sent_title": "Invitation sent",
+      "invite_sent_desc": "The user becomes a member once they accept the invitation."
     },
     "bans": {
       "banned_title": "User Banned",

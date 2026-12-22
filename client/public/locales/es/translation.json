@@ -306,7 +306,8 @@
       "report_rejected": "Tu reporte fue rechazado",
       "system_announcement": "Anuncio del sistema: {{name}}",
       "action": "{{actor}} realizó una acción",
-      "welcome": "¡Bienvenido a Osiris! Nos alegra que estés aquí."
+      "welcome": "¡Bienvenido a Osiris! Nos alegra que estés aquí.",
+      "community_invite": "{{actor}} te invitó a unirte a {{name}}"
     },
     "pref": {
       "social_header": "Interacciones sociales",
@@ -466,7 +467,10 @@
       "privacy_mode": "Modo de privacidad",
       "restricted": "Restringido",
       "open_access": "Acceso abierto",
-      "join_circle": "Únete al círculo"
+      "join_circle": "Únete al círculo",
+      "accept_invite": "Aceptar invitación",
+      "decline_invite": "Rechazar invitación",
+      "invite_declined": "Invitación rechazada"
     }
   },
   "mod_panel": {
@@ -539,7 +543,7 @@
       "invite_button": "Invitar usuario",
       "invite_dialog": {
         "title": "Invitar usuario",
-        "desc": "Busca a un usuario para añadirlo directamente a la comunidad."
+        "desc": "Busca un usuario para invitarlo. Se convierte en miembro cuando acepta."
       },
       "table": {
         "user": "Usuario",
@@ -563,7 +567,9 @@
       "no_rights": "No puedes cambiar nada más para esta persona.",
       "banned_since": "Bloqueado desde el {{date}}",
       "ban_dialog_title": "¿Bloquear a {{name}}?",
-      "ban_dialog_desc": "Se le expulsará de la comunidad y no podrá volver a unirse hasta que lo desbloquees."
+      "ban_dialog_desc": "Se le expulsará de la comunidad y no podrá volver a unirse hasta que lo desbloquees.",
+      "invite_sent_title": "Invitación enviada",
+      "invite_sent_desc": "El usuario se convierte en miembro cuando acepta la invitación."
     },
     "bans": {
       "banned_title": "Usuario bloqueado",

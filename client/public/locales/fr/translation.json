@@ -306,7 +306,8 @@
       "report_rejected": "Ton signalement a été rejeté",
       "system_announcement": "Annonce système : {{name}}",
       "action": "{{actor}} a effectué une action",
-      "welcome": "Bienvenue sur Osiris ! On est ravis de t'accueillir."
+      "welcome": "Bienvenue sur Osiris ! On est ravis de t'accueillir.",
+      "community_invite": "{{actor}} t'a invité à rejoindre {{name}}"
     },
     "pref": {
       "social_header": "Interactions sociales",
@@ -466,7 +467,10 @@
       "privacy_mode": "Confidentialité",
       "restricted": "Restreinte",
       "open_access": "Accès libre",
-      "join_circle": "Rejoindre le cercle"
+      "join_circle": "Rejoindre le cercle",
+      "accept_invite": "Accepter l'invitation",
+      "decline_invite": "Refuser l'invitation",
+      "invite_declined": "Invitation refusée"
     }
   },
   "mod_panel": {
@@ -539,7 +543,7 @@
       "invite_button": "Inviter un utilisateur",
       "invite_dialog": {
         "title": "Inviter un utilisateur",
-        "desc": "Recherche un utilisateur pour l'ajouter directement à la communauté."
+        "desc": "Cherche un utilisateur à inviter. Il devient membre dès qu'il accepte."
       },
       "table": {
         "user": "Utilisateur",
@@ -563,7 +567,9 @@
       "no_rights": "Tu ne peux rien modifier d'autre pour cette personne.",
       "banned_since": "Banni depuis le {{date}}",
       "ban_dialog_title": "Bannir {{name}} ?",
-      "ban_dialog_desc": "Cette personne sera retirée de la communauté et ne pourra plus la rejoindre tant que tu n'auras pas levé le bannissement."
+      "ban_dialog_desc": "Cette personne sera retirée de la communauté et ne pourra plus la rejoindre tant que tu n'auras pas levé le bannissement.",
+      "invite_sent_title": "Invitation envoyée",
+      "invite_sent_desc": "L'utilisateur devient membre dès qu'il accepte l'invitation."
     },
     "bans": {
       "banned_title": "Utilisateur banni",

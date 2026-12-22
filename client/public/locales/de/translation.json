@@ -306,7 +306,8 @@
       "report_rejected": "Deine Meldung wurde abgelehnt",
       "system_announcement": "Systemankündigung: {{name}}",
       "action": "{{actor}} hat eine Aktion durchgeführt",
-      "welcome": "Willkommen bei Osiris! Schön, dass du da bist."
+      "welcome": "Willkommen bei Osiris! Schön, dass du da bist.",
+      "community_invite": "{{actor}} hat dich eingeladen, {{name}} beizutreten"
     },
     "pref": {
       "social_header": "Soziale Interaktionen",
@@ -466,7 +467,10 @@
       "privacy_mode": "Privatsphäre-Modus",
       "restricted": "Eingeschränkt",
       "open_access": "Offen zugänglich",
-      "join_circle": "Werde Teil des Kreises"
+      "join_circle": "Werde Teil des Kreises",
+      "accept_invite": "Einladung annehmen",
+      "decline_invite": "Einladung ablehnen",
+      "invite_declined": "Einladung abgelehnt"
     }
   },
   "mod_panel": {
@@ -539,7 +543,7 @@
       "invite_button": "Benutzer einladen",
       "invite_dialog": {
         "title": "Benutzer einladen",
-        "desc": "Suche nach einem Benutzer, um ihn direkt zur Community hinzuzufügen."
+        "desc": "Suche nach einem Benutzer, um ihn einzuladen. Er wird Mitglied, sobald er annimmt."
       },
       "table": {
         "user": "Benutzer",
@@ -563,7 +567,9 @@
       "no_rights": "Für diese Person darfst du nichts weiter ändern.",
       "banned_since": "Gesperrt seit {{date}}",
       "ban_dialog_title": "{{name}} sperren?",
-      "ban_dialog_desc": "Die Person wird aus der Community entfernt und kann erst wieder beitreten, wenn du die Sperre aufhebst."
+      "ban_dialog_desc": "Die Person wird aus der Community entfernt und kann erst wieder beitreten, wenn du die Sperre aufhebst.",
+      "invite_sent_title": "Einladung gesendet",
+      "invite_sent_desc": "Der Benutzer wird Mitglied, sobald er die Einladung annimmt."
     },
     "bans": {
       "banned_title": "Benutzer gesperrt",

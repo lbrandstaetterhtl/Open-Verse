@@ -306,7 +306,8 @@
       "report_rejected": "你的举报已被驳回",
       "system_announcement": "系统公告：{{name}}",
       "action": "{{actor}} 执行了一项操作",
-      "welcome": "欢迎来到 Osiris！很高兴你的到来。"
+      "welcome": "欢迎来到 Osiris！很高兴你的到来。",
+      "community_invite": "{{actor}} 邀请你加入 {{name}}"
     },
     "pref": {
       "social_header": "社交互动",
@@ -466,7 +467,10 @@
       "privacy_mode": "隐私模式",
       "restricted": "受限",
       "open_access": "公开访问",
-      "join_circle": "加入圈子"
+      "join_circle": "加入圈子",
+      "accept_invite": "接受邀请",
+      "decline_invite": "拒绝邀请",
+      "invite_declined": "已拒绝邀请"
     }
   },
   "mod_panel": {
@@ -539,7 +543,7 @@
       "invite_button": "邀请用户",
       "invite_dialog": {
         "title": "邀请用户",
-        "desc": "搜索用户，将其直接添加到社区。"
+        "desc": "搜索要邀请的用户。对方接受后即成为成员。"
       },
       "table": {
         "user": "用户",
@@ -563,7 +567,9 @@
       "no_rights": "你无法对此人进行其他更改。",
       "banned_since": "自 {{date}} 起被封禁",
       "ban_dialog_title": "封禁 {{name}}？",
-      "ban_dialog_desc": "对方将被移出社区，在你解除封禁之前无法再次加入。"
+      "ban_dialog_desc": "对方将被移出社区，在你解除封禁之前无法再次加入。",
+      "invite_sent_title": "邀请已发送",
+      "invite_sent_desc": "用户接受邀请后即成为成员。"
     },
     "bans": {
       "banned_title": "用户已封禁",

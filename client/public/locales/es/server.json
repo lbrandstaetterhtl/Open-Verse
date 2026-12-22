@@ -264,5 +264,8 @@
   "credentials_must_be_sent_in_the_request_body": "Las credenciales deben enviarse en el cuerpo de la solicitud",
   "enter_your_current_password_to_change_the_email": "Introduce tu contraseña actual para cambiar la dirección de correo electrónico",
   "the_file_is_not_a_valid_video": "El archivo no es un vídeo válido",
-  "videos_with_location_or_sensor_data_tracks_are_n": "No se admiten vídeos con pistas de ubicación o de datos de sensores"
+  "videos_with_location_or_sensor_data_tracks_are_n": "No se admiten vídeos con pistas de ubicación o de datos de sensores",
+  "this_user_recently_declined_an_invitation": "Este usuario rechazó una invitación recientemente",
+  "this_user_has_already_been_invited": "Este usuario ya ha sido invitado",
+  "no_open_invitation": "No hay ninguna invitación pendiente"
 }
