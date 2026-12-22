@@ -389,11 +389,6 @@ if (useSqlite) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_mod_perf_snapshot_unique ON moderator_performance_snapshots(moderator_id, snapshot_date, period);
     CREATE INDEX IF NOT EXISTS idx_messages_receiver ON messages(receiver_id);
-    -- SEC-009: lookups of /uploads/<name> (see migrations/0006_upload_lookup_indexes.sql)
-    CREATE INDEX IF NOT EXISTS posts_media_url_idx ON posts(media_url) WHERE media_url IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS users_avatar_url_idx ON users(avatar_url) WHERE avatar_url IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS users_cover_url_idx ON users(cover_url) WHERE cover_url IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS users_profile_picture_url_idx ON users(profile_picture_url) WHERE profile_picture_url IS NOT NULL;
     
     -- PHASE 2: NEW ACTIVITY_LOGS
     CREATE TABLE IF NOT EXISTS activity_logs (
@@ -721,6 +716,29 @@ if (useSqlite) {
   for (const col of ["like_post", "like_comment", "comment_post", "reply_comment", "mention_post", "mention_comment", "new_follower", "community_invite"]) {
     try { sqlite.exec(`ALTER TABLE notification_preferences ADD COLUMN ${col} INTEGER NOT NULL DEFAULT 1`); } catch {}
   }
+
+  // Columns added by the security fixes (SEC-015 community decision on reports, SEC-031 who placed a community
+  // ban). Added only when missing (PRAGMA table_info), so other errors are not swallowed.
+  const addColumnIfMissing = (table: string, column: string, type: string) => {
+    const columns = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (columns.length > 0 && !columns.some((c) => c.name === column)) {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      logger.info('db', `Added ${column} column to ${table}`);
+    }
+  };
+  addColumnIfMissing("reports", "community_status", "TEXT");
+  addColumnIfMissing("reports", "community_handled_by", "INTEGER");
+  addColumnIfMissing("reports", "community_handled_at", "INTEGER");
+  addColumnIfMissing("community_bans", "banned_by", "INTEGER");
+
+  // SEC-009: lookups of /uploads/<name> (see migrations/0006_upload_lookup_indexes.sql). After the column
+  // additions above: older databases get avatar_url / cover_url only there.
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS posts_media_url_idx ON posts(media_url) WHERE media_url IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS users_avatar_url_idx ON users(avatar_url) WHERE avatar_url IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS users_cover_url_idx ON users(cover_url) WHERE cover_url IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS users_profile_picture_url_idx ON users(profile_picture_url) WHERE profile_picture_url IS NOT NULL;
+  `);
 
   // Migrating profile_picture_url to avatar_url if exists and new is empty
   try {
