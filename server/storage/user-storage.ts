@@ -36,6 +36,46 @@ const visibleAccount = (column: any, scope?: ShadowScope) =>
 const visibleAccountSqlite = (column: string) =>
   `(${column} = ? OR NOT EXISTS (SELECT 1 FROM users su WHERE su.id = ${column} AND su.is_shadow_banned = 1))`;
 
+/** SQLite stores timestamps as unix seconds (column default) or ISO text (values written by the app). */
+function sqliteDate(value: unknown): Date | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? new Date(n * 1000) : new Date(String(value));
+}
+
+/**
+ * SEC-018: one mapping from a SQLite users row (snake_case) to the same User shape the PostgreSQL path returns
+ * (camelCase, integer flags). Before, the SQLite paths spread the raw row and renamed only five columns, so
+ * isShadowBanned, displayName, avatarUrl … were missing and shadow bans had no effect in SQLite mode.
+ */
+export function rowToUser(row: any): User {
+  return {
+    id: Number(row.id),
+    username: row.username,
+    email: row.email,
+    password: row.password,
+    karma: Number(row.karma ?? 0),
+    emailVerified: Number(row.email_verified ?? 0),
+    isAdmin: Number(row.is_admin ?? 0),
+    role: row.role ?? "user",
+    verified: Number(row.verified ?? 0),
+    bio: row.bio ?? null,
+    displayName: row.display_name ?? null,
+    avatarUrl: row.avatar_url ?? null,
+    profilePictureUrl: row.profile_picture_url ?? null,
+    coverUrl: row.cover_url ?? null,
+    location: row.location ?? null,
+    website: row.website ?? null,
+    isPrivate: Number(row.is_private ?? 0),
+    isFrozen: Number(row.is_frozen ?? 0),
+    isShadowBanned: Number(row.is_shadow_banned ?? 0),
+    frozenUntil: sqliteDate(row.frozen_until),
+    freezeReason: row.freeze_reason ?? null,
+    createdAt: sqliteDate(row.created_at) ?? new Date(0),
+    adminGroupId: row.admin_group_id === null || row.admin_group_id === undefined ? null : Number(row.admin_group_id),
+  };
+}
+
 export class UserStorage {
   async getUser(id: number): Promise<User | undefined> {
     const sqlite = getSqlite();
@@ -43,14 +83,7 @@ export class UserStorage {
       const user = sqlite.prepare("SELECT * FROM users WHERE id = ?").get(id);
       if (!user) return undefined;
 
-      return {
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      };
+      return rowToUser(user);
     }
     const [user] = await db.select().from(users).where(eq(users.id, id));
     return user;
@@ -65,14 +98,7 @@ export class UserStorage {
         .get(username, username);
       if (!user) return undefined;
 
-      return {
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      };
+      return rowToUser(user);
     }
     // Case-insensitive ("Alice" and "alice" are the same account name); an exact match wins if old
     // data still holds case variants of one name.
@@ -94,14 +120,7 @@ export class UserStorage {
         .get(email, email);
       if (!user) return undefined;
 
-      return {
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      };
+      return rowToUser(user);
     }
     // Case-insensitive: one mailbox, one account (A@X.test and a@x.test are the same address).
     const [user] = await db
@@ -121,14 +140,7 @@ export class UserStorage {
       const rows = sqlite
         .prepare(`SELECT * FROM users WHERE id IN (${placeholders})`)
         .all(...ids) as any[];
-      return rows.map((user: any) => ({
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      }));
+      return rows.map(rowToUser);
     }
     return db.select().from(users).where(inArray(users.id, ids));
   }
@@ -158,14 +170,7 @@ export class UserStorage {
       const user = sqlite
         .prepare("SELECT * FROM users WHERE id = ?")
         .get(result.lastInsertRowid);
-      return {
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      };
+      return rowToUser(user);
     }
 
     const [user] = await db.insert(users).values(insertUser).returning();
@@ -222,14 +227,7 @@ export class UserStorage {
         .run(...values);
 
       const user = sqlite.prepare("SELECT * FROM users WHERE id = ?").get(id);
-      return {
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      };
+      return rowToUser(user);
     }
 
     // Map potential booleans in profile to integers for Postgres compatibility
@@ -253,14 +251,7 @@ export class UserStorage {
     if (process.env.USE_SQLITE === "true" && sqlite) {
       sqlite.prepare("UPDATE users SET password = ? WHERE id = ?").run(password, id);
       const user = sqlite.prepare("SELECT * FROM users WHERE id = ?").get(id);
-      return {
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      };
+      return rowToUser(user);
     }
 
     const [user] = await db
@@ -473,14 +464,7 @@ export class UserStorage {
           `SELECT u.* FROM users u INNER JOIN followers f ON f.follower_id = u.id WHERE f.following_id = ?${shadow}`,
         )
         .all(userId, ...(shadow ? [viewerParam(scope)] : [])) as any[];
-      return rows.map((user: any) => ({
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      }));
+      return rows.map(rowToUser);
     }
     const result = await db
       .select({ user: users })
@@ -499,14 +483,7 @@ export class UserStorage {
           `SELECT u.* FROM users u INNER JOIN followers f ON f.following_id = u.id WHERE f.follower_id = ?${shadow}`,
         )
         .all(userId, ...(shadow ? [viewerParam(scope)] : [])) as any[];
-      return rows.map((user: any) => ({
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      }));
+      return rows.map(rowToUser);
     }
     const result = await db
       .select({ user: users })
@@ -564,14 +541,7 @@ export class UserStorage {
         WHERE f1.follower_id = ? AND f2.following_id = ?
       `).all(userId1, userId2) as any[];
 
-      return rows.map((user: any) => ({
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      }));
+      return rows.map(rowToUser);
     }
 
     // Postgres path
@@ -600,14 +570,7 @@ export class UserStorage {
       const rows = sqlite
         .prepare("SELECT * FROM users WHERE username LIKE ? ESCAPE '\\' LIMIT 10")
         .all(pattern) as any[];
-      return rows.map((user: any) => ({
-        ...user,
-        emailVerified: Boolean(user.email_verified),
-        isAdmin: Boolean(user.is_admin),
-        verified: Boolean(user.verified),
-        isPrivate: Boolean(user.is_private),
-        createdAt: new Date(Number(user.created_at) * 1000),
-      }));
+      return rows.map(rowToUser);
     }
     return db
       .select()
