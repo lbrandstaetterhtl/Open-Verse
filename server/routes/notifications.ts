@@ -1,4 +1,4 @@
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { isAuthenticated } from "../middleware/auth";
@@ -6,6 +6,7 @@ import { validateIdParams } from "../utils/params";
 import { parsePagination } from "../utils/pagination";
 import { sendValidationError } from "../utils/http-errors";
 import { PREFERENCE_FLAGS } from "../storage/notification-storage";
+import { filterVisiblePosts } from "../utils/community-access";
 
 const router = Router();
 
@@ -22,17 +23,25 @@ const queryString = (value: unknown): string | undefined => (typeof value === "s
 const SYSTEM_TYPES = new Set(["report_resolved", "report_rejected"]);
 
 /**
- * Stored notifications as the recipient sees them: without the actor of system notifications, and without
- * notifications caused by an account that is shadow-banned now (unless the recipient may see its content).
+ * Stored notifications as the recipient sees them: without the actor of system notifications, without
+ * notifications caused by an account that is shadow-banned now (unless the recipient may see its content),
+ * and without preview/title of posts the recipient can no longer read (left a private community, was kicked or
+ * banned, the post is gone – SEC-010).
  */
-async function forRecipient(user: any, list: any[]) {
+async function forRecipient(req: Request, list: any[]) {
+    const user = req.user as any;
     const mayseeShadow = !!user?.isShadowBanned || user?.role === "admin" || user?.role === "owner";
     const actorIds = Array.from(new Set(list.map((n) => n.actorId).filter((id: any) => typeof id === "number" && id > 0)));
     const shadow = mayseeShadow || actorIds.length === 0
         ? new Set<number>()
         : new Set((await storage.getUsersByIds(actorIds)).filter((u: any) => !!u.isShadowBanned).map((u: any) => u.id));
+    const postIds = Array.from(new Set(list.map((n) => n.postId).filter((id: any) => typeof id === "number" && id > 0)));
+    const visiblePostIds = new Set(
+        (await filterVisiblePosts(req, await storage.getContentStore().getPostsByIds(postIds))).map((p) => p.id),
+    );
     return list
         .filter((n) => !(n.actorId && shadow.has(n.actorId)))
+        .map((n) => (n.postId && !visiblePostIds.has(n.postId) ? { ...n, preview: null, title: null } : n))
         .map((n) => (SYSTEM_TYPES.has(n.type) ? { ...n, actorId: null, actor: null } : n));
 }
 
@@ -59,7 +68,7 @@ router.get("/", isAuthenticated, async (req, res) => {
             unreadOnly,
             type: type && type.length > 0 ? type : undefined,
         });
-        res.json(await forRecipient(req.user as any, notifications));
+        res.json(await forRecipient(req, notifications));
     } catch (error) {
         console.error("Error getting notifications:", error);
         fail(res, 500, "Failed to get notifications");

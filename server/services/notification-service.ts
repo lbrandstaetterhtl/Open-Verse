@@ -3,6 +3,7 @@ import { sendToUser } from "./websocket";
 import type { Notification} from "@shared/schema";
 import { User } from "@shared/schema";
 import { logger } from "../logger";
+import { canUserViewPost, canUserViewComment } from "../utils/community-access";
 
 export type NotificationType = 
   | "new_follower"
@@ -42,15 +43,26 @@ class NotificationService {
    */
   async notify(payload: NotificationPayload): Promise<Notification | null> {
     try {
+      const recipient = await storage.getUser(payload.userId);
+      if (!recipient) return null;
+
       // 0. A shadow-banned actor must not reach anybody: their comments, likes, mentions and follows stay
       // invisible, so they create no notification (other than for staff and other shadow-banned users,
       // who can see that content).
       if (payload.actorId && payload.actorId !== payload.userId) {
-        const [actor, recipient] = await Promise.all([storage.getUser(payload.actorId), storage.getUser(payload.userId)]);
-        if (actor?.isShadowBanned && !(recipient && (recipient.isShadowBanned || recipient.role === "admin" || recipient.role === "owner"))) {
+        const actor = await storage.getUser(payload.actorId);
+        if (actor?.isShadowBanned && !(recipient.isShadowBanned || recipient.role === "admin" || recipient.role === "owner")) {
           logger.debug(`Notification from a shadow-banned actor suppressed`, { type: payload.type });
           return null;
         }
+      }
+
+      // 0b. A notification about a post or comment only goes to a recipient who may read that content right
+      // now (SEC-010): the same rule as the read routes (private communities, shadow bans). Mentioned outsiders,
+      // kicked or banned authors get nothing – neither the stored notification nor the WebSocket push.
+      if (!(await this.recipientMaySee(payload, recipient))) {
+        logger.debug(`Notification about content the recipient cannot see suppressed`, { type: payload.type });
+        return null;
       }
 
       // 1. Check user preferences
@@ -105,6 +117,18 @@ class NotificationService {
         logger.error('business', `Failed to notify mention for @${username}`, err, { actorId });
       }
     }
+  }
+
+  /** Whether the recipient may read the post / comment the notification is about (true if it is about neither). */
+  private async recipientMaySee(payload: NotificationPayload, recipient: User): Promise<boolean> {
+    if (!payload.postId && !payload.commentId) return true;
+    const comment = payload.commentId ? await storage.getComment(payload.commentId) : undefined;
+    if (payload.commentId && !comment) return false;
+    const postId = comment?.postId ?? payload.postId;
+    if (payload.postId && comment && comment.postId !== payload.postId) return false;
+    const post = postId ? await storage.getPost(postId) : undefined;
+    if (!post) return false;
+    return comment ? canUserViewComment(recipient, comment, post) : canUserViewPost(recipient, post);
   }
 
   /**

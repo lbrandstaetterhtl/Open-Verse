@@ -67,14 +67,22 @@ export function shadowCountScope(req: Request): ShadowScope {
   return { includeShadowBanned: viewerIsShadowBanned(req) || isStaff(req.isAuthenticated?.() ? req.user : undefined), viewerId };
 }
 
-/** Author ids among `authorIds` whose content is hidden from this viewer by a shadow ban. */
-async function shadowHiddenAuthors(req: Request, authorIds: number[]): Promise<Set<number>> {
-  if (viewerIsShadowBanned(req) || isStaff(req.user)) return new Set();
-  const viewerId = (req.user as any)?.id;
+/**
+ * Author ids among `authorIds` whose content is hidden from `viewer` by a shadow ban. `viewerShadowBanned`
+ * also covers the ban-check middleware flag of a request.
+ */
+async function shadowHiddenAuthorsFor(viewer: any, viewerShadowBanned: boolean, authorIds: number[]): Promise<Set<number>> {
+  if (viewerShadowBanned || isStaff(viewer)) return new Set();
+  const viewerId = viewer?.id;
   const ids = Array.from(new Set(authorIds)).filter((id) => id && id !== viewerId);
   if (ids.length === 0) return new Set();
   const authors = await storage.getUsersByIds(ids);
   return new Set(authors.filter((u: any) => !!u.isShadowBanned).map((u: any) => u.id));
+}
+
+/** Author ids among `authorIds` whose content is hidden from this viewer by a shadow ban. */
+async function shadowHiddenAuthors(req: Request, authorIds: number[]): Promise<Set<number>> {
+  return shadowHiddenAuthorsFor(req.user, viewerIsShadowBanned(req), authorIds);
 }
 
 /** Drops items (posts, comments) whose author is shadow-banned, unless the viewer may still see them. */
@@ -88,6 +96,21 @@ export async function filterShadowHidden<T extends { authorId: number }>(req: Re
 export async function canViewPost(req: Request, post: PostLike): Promise<boolean> {
   if (!(await canViewCommunity(req.user, post.communityId))) return false;
   return !(await shadowHiddenAuthors(req, [post.authorId])).has(post.authorId);
+}
+
+/**
+ * The same rule for a user who is not the requester, e.g. the recipient of a notification or WebSocket push:
+ * may `user` (undefined = anonymous) read this post?
+ */
+export async function canUserViewPost(user: any, post: PostLike): Promise<boolean> {
+  if (!(await canViewCommunity(user, post.communityId))) return false;
+  return !(await shadowHiddenAuthorsFor(user, !!user?.isShadowBanned, [post.authorId])).has(post.authorId);
+}
+
+/** May `user` read this comment of `post`: the post must be visible and the comment's author not hidden. */
+export async function canUserViewComment(user: any, comment: { authorId: number }, post: PostLike): Promise<boolean> {
+  if (!(await canUserViewPost(user, post))) return false;
+  return !(await shadowHiddenAuthorsFor(user, !!user?.isShadowBanned, [comment.authorId])).has(comment.authorId);
 }
 
 /**
