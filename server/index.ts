@@ -82,30 +82,6 @@ if (!fs.existsSync(uploadsDir)) {
   logger.info('system', "Uploads directory already exists", { path: uploadsDir });
 }
 
-// SEC-005: Hardened Static Serving for Uploads
-app.use(
-  "/uploads",
-  (req, res, next) => {
-    const fullPath = path.join(uploadsDir, req.path);
-    const exists = fs.existsSync(fullPath);
-    logger.debug(`Upload request: ${req.method} ${req.path.slice(0, 200)}`, { exists });
-
-    // Uploaded files are never documents that run code
-    res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self' data: blob:; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    res.setHeader("X-Accel-Buffering", "no"); // For better streaming
-    next();
-  },
-  express.static(uploadsDir, {
-    index: false,
-    redirect: false,
-    dotfiles: 'ignore',
-    fallthrough: false // This will error if file not found, which we want for debugging
-  }),
-);
-
-
 // DOCKER [HEALTH-001]: Health check endpoint for Docker/load-balancer probes
 // Only "ok": uptime, versions or timings would tell anyone when the service was (re)started.
 app.get("/api/health", (_req, res) => {

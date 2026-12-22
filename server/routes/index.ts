@@ -14,6 +14,7 @@ import { addConnection, removeConnection, socketCount, startHeartbeat, MAX_SOCKE
 import { passwordStamp } from "../utils/password-hash";
 import { isAllowedOrigin } from "../utils/origins";
 import { banCheckMiddleware } from "../middleware/ban-check";
+import { createUploadsHandler } from "../uploads-serving";
 
 // Feature Routes
 import aiRoutes from "./ai";
@@ -150,6 +151,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     // 3.5. Security & Ban Check Middleware (Block IPs, Devices, Accounts)
     app.use(banCheckMiddleware);
+
+    // 3.6. Uploaded files with the access rules of the content they belong to (SEC-009). Loads the session
+    // only for files that are not public.
+    app.use("/uploads", createUploadsHandler(sessionParser));
 
     // 4. Monitoring Middleware
     app.use(monitoringMiddleware);
