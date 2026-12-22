@@ -260,5 +260,7 @@
   "too_many_uploads_please_wait_a_few_minutes": "上传次数过多，请等待几分钟",
   "file_too_large_max_5_mb": "文件过大（最大 5 MB）",
   "you_cannot_delete_this_content": "你不能删除此内容",
-  "you_cannot_remove_this_comment": "你不能移除此评论"
+  "you_cannot_remove_this_comment": "你不能移除此评论",
+  "credentials_must_be_sent_in_the_request_body": "登录凭据必须在请求正文中发送",
+  "enter_your_current_password_to_change_the_email": "请输入当前密码以更改电子邮件地址"
 }

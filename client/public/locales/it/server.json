@@ -260,5 +260,7 @@
   "too_many_uploads_please_wait_a_few_minutes": "Troppi caricamenti, attendi qualche minuto",
   "file_too_large_max_5_mb": "File troppo grande (max. 5 MB)",
   "you_cannot_delete_this_content": "Non puoi eliminare questo contenuto",
-  "you_cannot_remove_this_comment": "Non puoi rimuovere questo commento"
+  "you_cannot_remove_this_comment": "Non puoi rimuovere questo commento",
+  "credentials_must_be_sent_in_the_request_body": "Le credenziali devono essere inviate nel corpo della richiesta",
+  "enter_your_current_password_to_change_the_email": "Inserisci la tua password attuale per cambiare l'indirizzo email"
 }

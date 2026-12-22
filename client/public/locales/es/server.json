@@ -260,5 +260,7 @@
   "too_many_uploads_please_wait_a_few_minutes": "Demasiadas subidas, espera unos minutos",
   "file_too_large_max_5_mb": "Archivo demasiado grande (máx. 5 MB)",
   "you_cannot_delete_this_content": "No puedes eliminar este contenido",
-  "you_cannot_remove_this_comment": "No puedes eliminar este comentario"
+  "you_cannot_remove_this_comment": "No puedes eliminar este comentario",
+  "credentials_must_be_sent_in_the_request_body": "Las credenciales deben enviarse en el cuerpo de la solicitud",
+  "enter_your_current_password_to_change_the_email": "Introduce tu contraseña actual para cambiar la dirección de correo electrónico"
 }
