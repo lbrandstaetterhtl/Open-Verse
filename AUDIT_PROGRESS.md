@@ -9,8 +9,8 @@ Branch: `claude/loving-mccarthy-2qremi` (neu von `main` nach dem Merge von PR 20
 | Phase | Stand |
 |---|---|
 | 0 – Ausgangslage | fertig |
-| 1 – Security-Audit | in Arbeit (6 Bereiche parallel, Ergebnisse in docs/audit/phase1/) |
-| 2 – Lücken fixen | offen |
+| 1 – Security-Audit | fertig: 49 Befunde in `SECURITY_AUDIT.md` (2 High, 18 Medium, 29 Low; 42 bestätigt, 7 Verdacht) |
+| 2 – Lücken fixen | in Arbeit |
 | 3 – Code kürzen und neu schreiben | offen |
 | 4 – Struktur und Stil | offen |
 | 5 – Kommentare | offen |
@@ -54,4 +54,9 @@ Kandidaten für das Audit (als `test.todo` markiert, noch nicht behoben):
 
 ## Offen / nächste Schritte
 
-- Phase 1 starten: Audit je Bereich anhand von `docs/audit/ATTACK_SURFACE.md` (144 Routen + 9 Sonderpfade, 30 Auffälligkeiten als Startpunkte)
+- Phase 2: Befunde in Reihenfolge High → Medium → Low beheben (Test, Fix, grüner Test, ein Commit je Befund). Stand je Befund unten.
+
+## Phase 2 – Stand je Befund
+
+| ID | Schweregrad | Stand | Commit |
+|---|---|---|---|
