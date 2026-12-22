@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 import { storage } from "../storage";
 import { isAuthenticated } from "../middleware/auth";
 import { insertCommentSchema } from "@shared/schema";
-import { canDeleteContent } from "../utils/permissions";
+import { mayDeleteContent } from "../utils/permissions";
 import { notificationService } from "../services/notification-service";
 import { activityLogger } from "../services/activity-logger";
 import { parseId, validateIdParams } from "../utils/params";
@@ -123,7 +123,7 @@ router.post("/:id/like", isAuthenticated, async (req, res) => {
             metadata: { postId: comment.postId, authorId: comment.authorId }
         }).catch(err => console.error('[Monitor] comment.react failed:', err));
 
-        const likesCount = await storage.getContentStore().getCommentLikes(commentId, shadowCountScope(req));
+        const likesCount = await storage.getContentStore().getCommentLikes(commentId, await shadowCountScope(req));
         res.json({ likes: likesCount, isLiked: liked });
     } catch (error) {
         sendInternalError(res, error, "POST /api/comments/:id/like");
@@ -140,7 +140,7 @@ router.delete("/:id", isAuthenticated, async (req, res) => {
         if (post && !(await canViewPost(req, post))) return commentNotFound(res);
 
         const targetUser = comment.authorId ? await storage.getUser(comment.authorId) : undefined;
-        if (!canDeleteContent(req.user, comment.authorId, targetUser?.role ?? "user")) {
+        if (!(await mayDeleteContent(req.user, targetUser))) {
             return res.status(403).json({ error: "Forbidden", code: "FORBIDDEN" });
         }
 

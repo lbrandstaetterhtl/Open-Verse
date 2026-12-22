@@ -5,7 +5,8 @@ import { messageSchema } from "@shared/schema";
 import { notificationService } from "../services/notification-service";
 import { validateIdParams, parseId } from "../utils/params";
 import { sendValidationError } from "../utils/http-errors";
-import { viewerIsShadowBanned, isStaff } from "../utils/community-access";
+import { viewerIsShadowBanned } from "../utils/community-access";
+import { canActAsCommunityStaff } from "../utils/permissions";
 
 const router = Router();
 
@@ -38,7 +39,7 @@ router.post("/", isAuthenticated, async (req, res) => {
         let withheld = false;
         if (viewerIsShadowBanned(req)) {
             const receiver = await storage.getUser(receiverId);
-            withheld = !(receiver && (isStaff(receiver) || receiver.isShadowBanned));
+            withheld = !(receiver && ((await canActAsCommunityStaff(receiver)) || receiver.isShadowBanned));
         }
 
         const message = await storage.getMessageStore().createMessage({

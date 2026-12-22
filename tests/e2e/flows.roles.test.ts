@@ -219,19 +219,23 @@ describe("freezes with an end date", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-describe("post moderation is role based", () => {
-  test("an admin without any group permission deletes users' and other admins' posts and comments", async () => {
-    const mod = await makeAdmin(owner, cleanup, "frpm"); // no group at all
+describe("post moderation needs the reports permission (SEC-006)", () => {
+  test("an admin without any group permission deletes nobody else's posts and comments; with \"reports\" they may", async () => {
+    const noPerm = await makeAdmin(owner, cleanup, "frpn"); // no group at all
+    const mod = await makeAdmin(owner, cleanup, "frpm", ["reports"]);
     const otherAdmin = await makeAdmin(owner, cleanup, "frpa");
     const author = await user("frpu");
     const p1 = await postBy(author);
     const c1 = await commentBy(author, p1);
+    assert.equal((await noPerm.client.delete(`/api/comments/${c1}`)).status, 403);
+    assert.equal((await noPerm.client.delete(`/api/posts/${p1}`)).status, 403);
     assert.equal((await mod.client.delete(`/api/comments/${c1}`)).status, 204);
     assert.equal((await mod.client.delete(`/api/posts/${p1}`)).status, 204);
     assert.equal((await new Client().get(`/api/posts/${p1}`)).status, 404);
 
     const p2 = await postBy(otherAdmin);
     assert.equal((await author.client.delete(`/api/posts/${p2}`)).status, 403, "a user deleted an admin's post");
+    assert.equal((await noPerm.client.delete(`/api/posts/${p2}`)).status, 403);
     assert.equal((await mod.client.delete(`/api/posts/${p2}`)).status, 204);
   });
 });

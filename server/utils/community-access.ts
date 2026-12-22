@@ -1,8 +1,13 @@
 import type { Request } from "express";
 import { storage } from "../storage";
 import { connections, broadcastMessage, sendToUser } from "../services/websocket";
+import { canActAsCommunityStaff } from "./permissions";
 
-export const isStaff = (user: any) => !!user && (user.role === "owner" || user.role === "admin");
+/**
+ * Site staff inside communities (SEC-006): owners and admins holding the content-moderation permission
+ * (permissions.ts canActAsCommunityStaff). The bare admin role without that permission is an ordinary user here.
+ */
+const isStaff = canActAsCommunityStaff;
 
 /**
  * Who may see content of a community: everyone for public ones; for private ones only members and site staff.
@@ -14,7 +19,7 @@ export async function canViewCommunity(user: any, communityId: number | null | u
   if (!community) return false;
   if (!community.isPrivate) return true;
   if (!user) return false;
-  if (isStaff(user)) return true;
+  if (await isStaff(user)) return true;
   return !!(await storage.getCommunityMember(communityId, user.id));
 }
 
@@ -24,14 +29,14 @@ export async function canParticipateInCommunity(user: any, communityId: number |
   if (!user) return false;
   const community = await storage.getCommunity(communityId);
   if (!community) return false;
-  if (isStaff(user)) return true;
+  if (await isStaff(user)) return true;
   if (await storage.isUserBannedFromCommunity(communityId, user.id)) return false;
   return !!(await storage.getCommunityMember(communityId, user.id));
 }
 
 /** Ids of private communities the user may not see — for filtering lists. */
 export async function hiddenCommunityIds(user: any): Promise<Set<number>> {
-  if (isStaff(user)) return new Set();
+  if (await isStaff(user)) return new Set();
   const memberOf = new Set<number>(user ? (await storage.getUserCommunities(user.id)).map((c: any) => c.id) : []);
   const hidden = new Set<number>();
   // Page through all communities (getCommunities is paginated)
@@ -63,9 +68,9 @@ export function viewerIsShadowBanned(req: Request): boolean {
  * shadow-banned accounts — except the viewer themselves.
  */
 export type ShadowScope = { includeShadowBanned: boolean; viewerId?: number };
-export function shadowCountScope(req: Request): ShadowScope {
-  const viewerId = req.isAuthenticated?.() ? (req.user as any)?.id : undefined;
-  return { includeShadowBanned: viewerIsShadowBanned(req) || isStaff(req.isAuthenticated?.() ? req.user : undefined), viewerId };
+export async function shadowCountScope(req: Request): Promise<ShadowScope> {
+  const viewer = req.isAuthenticated?.() ? (req.user as any) : undefined;
+  return { includeShadowBanned: viewerIsShadowBanned(req) || (await isStaff(viewer)), viewerId: viewer?.id };
 }
 
 /** The logged-in user of a request, or undefined for anonymous visitors. */
@@ -85,7 +90,7 @@ export function hidesPrivateAccount(viewer: any, author: { isPrivate?: unknown }
  * private and the viewer is not logged in.
  */
 async function hiddenAuthorsFor(viewer: any, viewerShadowBanned: boolean, authorIds: number[]): Promise<Set<number>> {
-  const seesShadow = viewerShadowBanned || isStaff(viewer);
+  const seesShadow = viewerShadowBanned || (await isStaff(viewer));
   if (seesShadow && viewer) return new Set();
   const viewerId = viewer?.id;
   const ids = Array.from(new Set(authorIds)).filter((id) => id && id !== viewerId);
@@ -141,7 +146,7 @@ export async function canUserViewComment(user: any, comment: { authorId: number 
 export async function canInteractWithPost(req: Request, post: PostLike): Promise<"ok" | "not_found" | "banned"> {
   if (!(await canViewPost(req, post))) return "not_found";
   const user = req.user as any;
-  if (post.communityId && user && !isStaff(user) && (await storage.isUserBannedFromCommunity(post.communityId, user.id))) {
+  if (post.communityId && user && !(await isStaff(user)) && (await storage.isUserBannedFromCommunity(post.communityId, user.id))) {
     return "banned";
   }
   return "ok";
@@ -190,8 +195,9 @@ export async function broadcastAboutPost(post: PostLike, message: string, actorI
   for (const userId of userIds) {
     const user = users.get(userId);
     if (!user) continue;
-    if (shadowAuthors.size > 0 && !isStaff(user) && !user.isShadowBanned && !shadowAuthors.has(userId)) continue;
-    if (community?.isPrivate && !isStaff(user) && !(await storage.getCommunityMember(community.id, userId))) continue;
+    const staff = await isStaff(user);
+    if (shadowAuthors.size > 0 && !staff && !user.isShadowBanned && !shadowAuthors.has(userId)) continue;
+    if (community?.isPrivate && !staff && !(await storage.getCommunityMember(community.id, userId))) continue;
     sendToUser(userId, message);
   }
 }

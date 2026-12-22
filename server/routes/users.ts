@@ -135,7 +135,7 @@ router.delete("/follow/:userId", isAuthenticated, async (req, res) => {
 router.get("/followers", isAuthenticated, async (req, res) => {
     try {
         // Shadow-banned followers are not listed (the shadow-banned user's own lists stay complete)
-        const followers = await storage.getUserStore().getFollowers((req.user as any).id, shadowCountScope(req));
+        const followers = await storage.getUserStore().getFollowers((req.user as any).id, await shadowCountScope(req));
         res.json(followers.map((u) => toPublicUser(u)));
     } catch (error) {
         console.error("Error getting followers:", error);
@@ -145,7 +145,7 @@ router.get("/followers", isAuthenticated, async (req, res) => {
 
 router.get("/following", isAuthenticated, async (req, res) => {
     try {
-        const following = await storage.getUserStore().getFollowing((req.user as any).id, shadowCountScope(req));
+        const following = await storage.getUserStore().getFollowing((req.user as any).id, await shadowCountScope(req));
         res.json(following.map((u) => toPublicUser(u)));
     } catch (error) {
         console.error("Error getting following:", error);
@@ -172,7 +172,7 @@ router.get("/:username/posts", usersMountOnly, async (req, res) => {
 
         // Enrich posts with author and reaction details
         const postIds = posts.map(p => p.id);
-        const scope = shadowCountScope(req);
+        const scope = await shadowCountScope(req);
         const batchReactions = await storage.getContentStore().getBatchPostReactions(postIds, scope);
         const currentUserId = viewerOf(req)?.id;
         const extras = await getPostExtras(postIds, currentUserId, scope);
@@ -239,7 +239,7 @@ async function enrichPosts(req: Request, posts: Awaited<ReturnType<typeof storag
     const authors = await storage.getUsersByIds(authorIds);
     const authorsMap = new Map(authors.map(u => [u.id, u]));
     const postIds = posts.map(p => p.id);
-    const scope = shadowCountScope(req);
+    const scope = await shadowCountScope(req);
     const batchReactions = await storage.getContentStore().getBatchPostReactions(postIds, scope);
     const extras = await getPostExtras(postIds, currentUserId, scope);
 
@@ -340,7 +340,7 @@ router.get("/:username", usersMountOnly, async (req, res) => {
         const viewer = viewerOf(req);
         const isSelf = !!viewer && viewer.id === user.id;
         // Counts leave out shadow-banned accounts, like the lists (unless the viewer may see them)
-        const scope = shadowCountScope(req);
+        const scope = await shadowCountScope(req);
         const [followersCount, followingCount, posts] = await Promise.all([
             storage.getUserStore().getFollowerCount(user.id, scope),
             storage.getUserStore().getFollowingCount(user.id, scope),

@@ -7,6 +7,7 @@ import { notificationService } from "../services/notification-service";
 import { activityLogger } from "../services/activity-logger";
 import { validateIdParams, parseId } from "../utils/params";
 import { canViewCommunity } from "../utils/community-access";
+import { canActAsCommunityStaff } from "../utils/permissions";
 
 import { sendValidationError } from "../utils/http-errors";
 const router = Router();
@@ -24,7 +25,6 @@ router.param("slug", (_req, res, next, value: string) => {
 const fail = (res: Response, status: number, error: string, code?: string) =>
     res.status(status).json(code ? { error, code } : { error });
 
-const isGlobalStaff = (user: any) => user?.role === "admin" || user?.role === "owner";
 
 router.get("/", async (req, res) => {
     try {
@@ -364,7 +364,7 @@ router.post("/:id/moderators", isAuthenticated, async (req, res) => {
         }
 
         const currentMember = await storage.getCommunityMember(communityId, currentUserId);
-        const isGlobalAdmin = isGlobalStaff(req.user);
+        const isGlobalAdmin = await canActAsCommunityStaff(req.user);
 
         if (!isGlobalAdmin && (!currentMember || currentMember.role !== "owner")) {
             return fail(res, 403, "Only owners or global admins can add moderators");
@@ -423,7 +423,7 @@ router.post("/:id/invite", isAuthenticated, async (req, res) => {
         }
 
         const currentMember = await storage.getCommunityMember(communityId, currentUserId);
-        const isGlobalAdmin = isGlobalStaff(req.user);
+        const isGlobalAdmin = await canActAsCommunityStaff(req.user);
 
         // Mods and Owners can invite members
         if (!isGlobalAdmin && (!currentMember || (currentMember.role !== "owner" && currentMember.role !== "moderator"))) {
@@ -479,7 +479,7 @@ router.patch("/:id/members/:userId/role", isAuthenticated, async (req, res) => {
         const currentMember = await storage.getCommunityMember(communityId, currentUserId);
 
         // Community owners and global admins may change roles
-        if ((!currentMember || currentMember.role !== "owner") && !isGlobalStaff(req.user)) {
+        if ((!currentMember || currentMember.role !== "owner") && !(await canActAsCommunityStaff(req.user))) {
             return fail(res, 403, "Only owners can change member roles");
         }
 
@@ -544,10 +544,10 @@ router.get("/:id/bans", isAuthenticated, async (req, res) => {
  * A report as the community's mod panel gets it. The reporter's IP address is never part of it; community
  * moderators are regular users and also do not learn who reported or which staff member handled it.
  */
-function communityReportView(viewer: any, report: any) {
+function communityReportView(viewerIsStaff: boolean, report: any) {
     if (!report) return report;
     const { ipAddress: _ip, ...rest } = report;
-    if (isGlobalStaff(viewer)) return rest;
+    if (viewerIsStaff) return rest;
     const { reporterId: _reporter, resolvedBy: _by, resolutionTimeSeconds: _t, ...publicPart } = rest;
     return publicPart;
 }
@@ -563,7 +563,8 @@ router.get("/:id/reports", isAuthenticated, async (req, res) => {
         }
 
         const reports = await storage.getCommunityReports(communityId);
-        res.json(reports.map((r: any) => communityReportView(req.user, r)));
+        const staff = await canActAsCommunityStaff(req.user);
+        res.json(reports.map((r: any) => communityReportView(staff, r)));
     } catch (error) {
         console.error("Error fetching community reports:", error);
         fail(res, 500, "Failed to fetch community reports");
@@ -592,7 +593,7 @@ router.patch("/:id/reports/:reportId", isAuthenticated, async (req, res) => {
         }
 
         const updated = await storage.updateReportStatus(reportId, status, userId);
-        res.json(communityReportView(req.user, updated));
+        res.json(communityReportView(await canActAsCommunityStaff(req.user), updated));
     } catch (error) {
         console.error("Error updating community report:", error);
         fail(res, 500, "Failed to update community report");

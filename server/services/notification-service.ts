@@ -4,6 +4,7 @@ import type { Notification} from "@shared/schema";
 import { User } from "@shared/schema";
 import { logger } from "../logger";
 import { canUserViewPost, canUserViewComment } from "../utils/community-access";
+import { canActAsCommunityStaff } from "../utils/permissions";
 
 export type NotificationType = 
   | "new_follower"
@@ -51,7 +52,7 @@ class NotificationService {
       // who can see that content).
       if (payload.actorId && payload.actorId !== payload.userId) {
         const actor = await storage.getUser(payload.actorId);
-        if (actor?.isShadowBanned && !(recipient.isShadowBanned || recipient.role === "admin" || recipient.role === "owner")) {
+        if (actor?.isShadowBanned && !(recipient.isShadowBanned || (await canActAsCommunityStaff(recipient)))) {
           logger.debug(`Notification from a shadow-banned actor suppressed`, { type: payload.type });
           return null;
         }

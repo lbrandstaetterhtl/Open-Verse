@@ -7,6 +7,7 @@ import { parsePagination } from "../utils/pagination";
 import { sendValidationError } from "../utils/http-errors";
 import { PREFERENCE_FLAGS } from "../storage/notification-storage";
 import { filterVisiblePosts } from "../utils/community-access";
+import { canActAsCommunityStaff } from "../utils/permissions";
 
 const router = Router();
 
@@ -30,7 +31,7 @@ const SYSTEM_TYPES = new Set(["report_resolved", "report_rejected"]);
  */
 async function forRecipient(req: Request, list: any[]) {
     const user = req.user as any;
-    const mayseeShadow = !!user?.isShadowBanned || user?.role === "admin" || user?.role === "owner";
+    const mayseeShadow = !!user?.isShadowBanned || (await canActAsCommunityStaff(user));
     const actorIds = Array.from(new Set(list.map((n) => n.actorId).filter((id: any) => typeof id === "number" && id > 0)));
     const shadow = mayseeShadow || actorIds.length === 0
         ? new Set<number>()

@@ -22,9 +22,8 @@ import { getPostExtras, DELETED_AUTHOR } from "../utils/post-extras";
 import { parseId, validateIdParams } from "../utils/params";
 import { toPublicUser } from "../utils/public-user";
 import { sendValidationError, sendInternalError } from "../utils/http-errors";
-import { canDeleteContent } from "../utils/permissions";
+import { mayDeleteContent, canActAsCommunityStaff } from "../utils/permissions";
 import {
-    isStaff,
     canViewCommunity,
     canViewPost,
     canInteractWithPost,
@@ -124,7 +123,7 @@ router.post("/", isAuthenticated, receivePostMedia, async (req, res) => {
             if (!community || !(await canViewCommunity(user, communityId))) {
                 return res.status(404).json({ error: "Community not found", code: "NOT_FOUND" });
             }
-            if (!isStaff(user)) {
+            if (!(await canActAsCommunityStaff(user))) {
                 if (await storage.isUserBannedFromCommunity(communityId, user.id)) return bannedFromCommunity(res);
                 if (!(await storage.getCommunityMember(communityId, user.id))) {
                     return res.status(403).json({ error: "Not a member", code: "NOT_A_MEMBER" });
@@ -255,7 +254,7 @@ router.get("/:id", async (req, res) => {
         if (!post || !(await canViewPost(req, post))) return notFound(res);
 
         const currentUserId = (req.user as any)?.id;
-        const scope = shadowCountScope(req);
+        const scope = await shadowCountScope(req);
         const [author, allComments, reactions] = await Promise.all([
             storage.getUser(post.authorId),
             storage.getComments(post.id),
@@ -339,7 +338,7 @@ router.get("/", async (req, res) => {
 
         // PERF-FIX [OPT-002]: Batch fetch reactions (Prevents N+1)
         const postIds = filteredPosts.map(p => p.id);
-        const scope = shadowCountScope(req);
+        const scope = await shadowCountScope(req);
         const batchReactions = await storage.getContentStore().getBatchPostReactions(postIds, scope);
         const currentUserId = (req.user as any)?.id;
         const extras = await getPostExtras(postIds, currentUserId, scope);
@@ -378,7 +377,7 @@ router.delete("/:id", isAuthenticated, async (req, res) => {
 
         // Same rule as for comments: author, owner, or an admin for content not written by an owner (AUTHZ-14)
         const author = post.authorId ? await storage.getUser(post.authorId) : undefined;
-        if (!canDeleteContent(user, post.authorId, author?.role ?? "user")) {
+        if (!(await mayDeleteContent(user, author))) {
             return res.status(403).json({ error: "Forbidden", code: "FORBIDDEN" });
         }
 
@@ -473,7 +472,7 @@ router.post("/:id/react", isAuthenticated, async (req, res) => {
             }
         }
 
-        const reactions = await storage.getContentStore().getPostReactions(postId, shadowCountScope(req));
+        const reactions = await storage.getContentStore().getPostReactions(postId, await shadowCountScope(req));
         const userReaction = await storage.getUserPostReaction(userId, postId);
 
         res.json({ ...post, reactions, userReaction });
