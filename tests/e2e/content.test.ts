@@ -36,7 +36,7 @@ before(async () => {
   priv = await createCommunity(admin, `CT Priv ${RUN_ID}`, { isPrivate: true });
   member = await freshUser("mem");
   outsider = await freshUser("out");
-  await invite(admin, priv.id, member.id);
+  await invite(admin, priv.id, member);
   await expectStatus(await member.client.post(`/api/communities/${pub.id}/join`), 200);
 
   privPost = await createPost(member, {

@@ -99,6 +99,8 @@ before(async () => {
   const users = ["fzprefs", "fzbanv", "fzgrpv", "fzusrv", "fzbant", "fzinvt", "fzmodt", "fzjoin", "fzreq", "fzfollow", "fzprof"];
   const made = await Promise.all(users.map((u) => newUser(u)));
   [ctx.prefs, ctx.banVictim, ctx.groupVictim, ctx.userVictim, ctx.banTarget, ctx.inviteTarget, ctx.modTarget, ctx.joiner, ctx.requester, ctx.followTarget, ctx.profile] = made;
+  // Only members can be made moderators (SEC-016)
+  await expectStatus(await ctx.modTarget.client.post(`/api/communities/${ctx.cid}/join`), 200);
   const reactAuthor = await newUser("fzreact");
   const rpost = await reactAuthor.client.post("/api/posts", { title: `React target ${RUN_ID}`, content: "Gets fuzzed reactions", category: "discussion" });
   await expectStatus(rpost, 201);
@@ -240,6 +242,7 @@ const BODY_SPECS: BodySpec[] = [
   },
   { key: "POST /api/communities/:id/requests/:userId/approve", url: () => `/api/communities/${ctx.cid}/requests/${ctx.requester.id}/approve`, actor: asOwner },
   { key: "POST /api/communities/:id/requests/:userId/decline", url: () => `/api/communities/${ctx.cid}/requests/${ctx.requester.id}/decline`, actor: asOwner },
+  { key: "POST /api/communities/:id/invite/decline", url: () => `/api/communities/${ctx.cid}/invite/decline`, actor: () => withIp(ctx.inviteTarget.client) },
   ...["/api/follow/:userId", "/api/user/follow/:userId", "/api/users/follow/:userId"].map((path) => ({
     key: `POST ${path}`, url: () => path.replace(":userId", String(ctx.followTarget.id)), actor: asAlice,
   })),

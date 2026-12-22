@@ -86,7 +86,7 @@ describe("content fixes: reports", () => {
   test("a report naming a comment is checked against the comment's post visibility", async () => {
     const priv = await createCommunity(admin, `FX Priv R ${RUN_ID}`, { isPrivate: true });
     const member = await freshUser("fxrm");
-    await invite(admin, priv.id, member.id);
+    await invite(admin, priv.id, member);
     const post = await createPost(member, { content: "private for reports", category: "discussion", communityId: String(priv.id) });
     const c = await (await member.client.post("/api/comments", { content: "private comment", postId: post.id })).json();
     const outsider = await freshUser("fxro");
@@ -129,7 +129,7 @@ describe("content fixes: websocket", () => {
     const priv = await createCommunity(admin, `FX Priv WS ${RUN_ID}`, { isPrivate: true });
     const member = await freshUser("fxwm");
     const outsider = await freshUser("fxwo");
-    await invite(admin, priv.id, member.id);
+    await invite(admin, priv.id, member);
     const inSock = (await openSocket(member.client)).socket!;
     const outSock = (await openSocket(outsider.client)).socket!;
     assert.ok(inSock && outSock, "sockets must open");

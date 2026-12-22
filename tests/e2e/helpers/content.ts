@@ -32,8 +32,10 @@ export async function createCommunity(admin: Client, name: string, extra: Record
   return res.json();
 }
 
-export async function invite(admin: Client, communityId: number, userId: number): Promise<void> {
-  await expectStatus(await admin.post(`/api/communities/${communityId}/invite`, { userId }), 200);
+/** Invites the user and lets them accept (SEC-016: an invitation alone does not make anybody a member). */
+export async function invite(admin: Client, communityId: number, member: { id: number; client: Client }): Promise<void> {
+  await expectStatus(await admin.post(`/api/communities/${communityId}/invite`, { userId: member.id }), 200);
+  await expectStatus(await member.client.post(`/api/communities/${communityId}/join`), 200);
 }
 
 /** 4xx, never 5xx, and no stack trace or SQL in the body. */

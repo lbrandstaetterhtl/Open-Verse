@@ -116,9 +116,11 @@ router.get("/:slug", async (req, res) => {
             const member = await storage.getCommunityMember(community.id, userId);
             if (member) {
                 memberInfo = { role: member.role, joinedAt: member.joinedAt };
-            } else if (community.isPrivate) {
+            } else {
+                // Join requests exist for private communities; an open invitation (SEC-016) for every community.
                 const request = await storage.getJoinRequest(community.id, userId);
-                if (request) {
+                const shown = community.isPrivate ? ["pending", "declined", "approved", "invited"] : ["invited"];
+                if (request && shown.includes(request.status)) {
                     requestStatus = request.status;
                 }
             }
@@ -145,8 +147,12 @@ router.post("/:id/join", isAuthenticated, async (req, res) => {
         const existingMember = await storage.getCommunityMember(communityId, userId);
         if (existingMember) return fail(res, 400, "Already a member");
 
-        if (community.isPrivate) {
-            const existingRequest = await storage.getJoinRequest(communityId, userId);
+        const existingRequest = await storage.getJoinRequest(communityId, userId);
+        // Joining is how an invited user accepts the invitation (SEC-016), for private communities too.
+        const acceptsInvitation = existingRequest?.status === "invited"
+            && (await storage.getCommunityStore().moveJoinRequestStatus(communityId, userId, "invited", "accepted"));
+
+        if (community.isPrivate && !acceptsInvitation) {
             if (existingRequest) {
                 if (existingRequest.status === "pending") {
                     return fail(res, 400, "Request already pending");
@@ -381,17 +387,15 @@ router.post("/:id/moderators", isAuthenticated, async (req, res) => {
             return fail(res, 409, "This user is banned from this community", "USER_BANNED_FROM_COMMUNITY");
         }
 
+        // Only members can be made moderators (SEC-016): nobody is put into a community without consent.
         const targetMember = await storage.getCommunityMember(communityId, targetUserId);
-        if (targetMember) {
-            // If they are already a member, promote them
-            if (targetMember.role === "owner") {
-                return fail(res, 400, "User is already an owner");
-            }
-            await storage.updateCommunityMemberRole(communityId, targetUserId, "moderator");
-        } else {
-            // Add them as a completely new member with moderator privileges
-            await storage.addCommunityMember(communityId, targetUserId, "moderator");
+        if (!targetMember) {
+            return fail(res, 404, "Member not found", "NOT_A_MEMBER");
         }
+        if (targetMember.role === "owner") {
+            return fail(res, 400, "User is already an owner");
+        }
+        await storage.updateCommunityMemberRole(communityId, targetUserId, "moderator");
 
         // Notify user
         const community = await storage.getCommunity(communityId);
@@ -429,7 +433,8 @@ router.post("/:id/invite", isAuthenticated, async (req, res) => {
         if (!isGlobalAdmin && (!currentMember || (currentMember.role !== "owner" && currentMember.role !== "moderator"))) {
             return fail(res, 403, "Only moderators, owners or global admins can invite members");
         }
-        if (!(await storage.getCommunity(communityId))) {
+        const community = await storage.getCommunity(communityId);
+        if (!community) {
             return fail(res, 404, "Community not found");
         }
 
@@ -446,22 +451,58 @@ router.post("/:id/invite", isAuthenticated, async (req, res) => {
             return fail(res, 400, "User is already a member");
         }
 
-        await storage.addCommunityMember(communityId, targetUserId, "member");
+        // The user asked to join already: the invitation approves that request (their consent is given).
+        if (await storage.updateJoinRequestStatus(communityId, targetUserId, "approved")) {
+            await storage.addCommunityMember(communityId, targetUserId, "member");
+            await notificationService.notify({
+                userId: targetUserId,
+                actorId: currentUserId,
+                type: "community_join_approved",
+                communityId,
+                title: community.name,
+                actionUrl: `/community/${community.slug}`
+            });
+            return res.sendStatus(200);
+        }
 
-        // Notify user
-        const community = await storage.getCommunity(communityId);
+        // Otherwise nobody becomes a member without consent (SEC-016): the invitation is an offer the user accepts
+        // by joining or declines. One open invitation at a time; after a decline, a week's pause.
+        const last = await storage.getJoinRequest(communityId, targetUserId);
+        if (last?.status === "invite_declined" && last.createdAt > new Date(Date.now() - 7 * 24 * 3600 * 1000)) {
+            return fail(res, 409, "This user recently declined an invitation", "INVITE_DECLINED");
+        }
+        if (!(await storage.getCommunityStore().addInvitation(communityId, targetUserId))) {
+            return fail(res, 409, "This user has already been invited", "ALREADY_INVITED");
+        }
+
         await notificationService.notify({
             userId: targetUserId,
             actorId: currentUserId,
-            type: "community_join_approved",
-            communityId: communityId,
-            actionUrl: `/community/${community?.slug}`
+            type: "community_invite",
+            communityId,
+            title: community.name,
+            actionUrl: `/community/${community.slug}`
         });
 
         res.sendStatus(200);
     } catch (error) {
         console.error("Error inviting member:", error);
         fail(res, 500, "Failed to invite member");
+    }
+});
+
+// The invited user declines an open invitation (SEC-016).
+router.post("/:id/invite/decline", isAuthenticated, async (req, res) => {
+    try {
+        const communityId = Number(req.params.id);
+        const userId = (req.user as any).id;
+        if (!(await storage.getCommunityStore().moveJoinRequestStatus(communityId, userId, "invited", "invite_declined"))) {
+            return fail(res, 404, "No open invitation", "NO_INVITATION");
+        }
+        res.sendStatus(200);
+    } catch (error) {
+        console.error("Error declining invitation:", error);
+        fail(res, 500, "Failed to decline invitation");
     }
 });
 

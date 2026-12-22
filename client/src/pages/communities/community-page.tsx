@@ -30,7 +30,7 @@ export default function CommunityPage() {
   const { toast } = useToast();
 
   const { data: community, isLoading: isLoadingCommunity } = useQuery<
-    Community & { memberInfo?: { role: string } }
+    Community & { memberInfo?: { role: string }; requestStatus?: string | null }
   >({
     queryKey: [`/api/communities/${slug}`],
     enabled: !!slug,
@@ -67,6 +67,20 @@ export default function CommunityPage() {
         title: t("community.page.joined_success"),
         description: t("community.page.member_of", { name: community!.name }),
       });
+    },
+    onError: (error: Error) => {
+      toast({ title: t("common.error"), description: error.message, variant: "destructive" });
+    },
+  });
+
+  // SEC-016: an invitation is only an offer; the invited user accepts it (join) or declines it here
+  const declineInviteMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", `/api/communities/${community!.id}/invite/decline`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [`/api/communities/${slug}`] });
+      toast({ title: t("community.page.invite_declined", "Invitation declined") });
     },
     onError: (error: Error) => {
       toast({ title: t("common.error"), description: error.message, variant: "destructive" });
@@ -128,6 +142,7 @@ export default function CommunityPage() {
   });
 
   const isMember = !!community?.memberInfo;
+  const isInvited = !isMember && community?.requestStatus === "invited";
   const isOwner = community?.memberInfo?.role === "owner";
   const postLinkCategory = community?.type === "discussion" ? "discussions" : "news";
 
@@ -243,6 +258,27 @@ export default function CommunityPage() {
                   )}
                   {isOwner ? t("community.page.owner_badge") : t("community.page.leave_button")}
                 </Button>
+              ) : isInvited ? (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={() => declineInviteMutation.mutate()}
+                    disabled={declineInviteMutation.isPending || joinMutation.isPending}
+                  >
+                    {t("community.page.decline_invite", "Decline invitation")}
+                  </Button>
+                  <Button
+                    onClick={() => joinMutation.mutate()}
+                    disabled={joinMutation.isPending || declineInviteMutation.isPending}
+                  >
+                    {joinMutation.isPending ? (
+                      <Loader2 className="animate-spin h-4 w-4" />
+                    ) : (
+                      <UserPlus className="h-4 w-4" />
+                    )}
+                    {t("community.page.accept_invite", "Accept invitation")}
+                  </Button>
+                </>
               ) : (
                 <Button
                   onClick={() => joinMutation.mutate()}

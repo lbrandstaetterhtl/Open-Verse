@@ -441,6 +441,43 @@ export class CommunityStorage {
     return rows.length > 0;
   }
 
+  /**
+   * Moves the user's join request / invitation in `from` status to `to` (SEC-016: "invited" → "accepted" or
+   * "invite_declined"). Returns false when there is no such row.
+   */
+  async moveJoinRequestStatus(communityId: number, userId: number, from: string, to: string): Promise<boolean> {
+    const sqlite = getSqlite();
+    if (process.env.USE_SQLITE === "true" && sqlite) {
+      const res = sqlite.prepare("UPDATE community_join_requests SET status = ? WHERE community_id = ? AND user_id = ? AND status = ?").run(to, communityId, userId, from);
+      return res.changes > 0;
+    }
+    const rows = await db.update(communityJoinRequests)
+      .set({ status: to })
+      .where(and(
+        eq(communityJoinRequests.communityId, communityId),
+        eq(communityJoinRequests.userId, userId),
+        eq(communityJoinRequests.status, from)
+      ))
+      .returning({ id: communityJoinRequests.id });
+    return rows.length > 0;
+  }
+
+  /**
+   * An invitation (SEC-016) is a join request row with status "invited": the user becomes a member only when
+   * they accept it (POST /api/communities/:id/join). Returns false when an open invitation already exists.
+   */
+  async addInvitation(communityId: number, userId: number): Promise<boolean> {
+    const existing = await this.getJoinRequest(communityId, userId);
+    if (existing?.status === "invited") return false;
+    const sqlite = getSqlite();
+    if (process.env.USE_SQLITE === "true" && sqlite) {
+      sqlite.prepare("INSERT INTO community_join_requests (community_id, user_id, status, created_at) VALUES (?, ?, 'invited', ?)").run(communityId, userId, Math.floor(Date.now() / 1000));
+      return true;
+    }
+    await db.insert(communityJoinRequests).values({ communityId, userId, status: "invited" });
+    return true;
+  }
+
   async getJoinRequest(communityId: number, userId: number): Promise<any | undefined> {
     const sqlite = getSqlite();
     if (process.env.USE_SQLITE === "true" && sqlite) {

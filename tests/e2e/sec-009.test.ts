@@ -56,7 +56,7 @@ describe("SEC-009: access control for uploaded files", () => {
     const priv = await createCommunity(admin, `S9 Priv ${RUN_ID}`, { isPrivate: true });
     const member = await freshUser("s9mem");
     const outsider = await freshUser("s9out");
-    await invite(admin, priv.id, member.id);
+    await invite(admin, priv.id, member);
     const post = await imagePost(member, { communityId: String(priv.id) });
 
     const anon = await fetchUpload(new Client(), post.mediaUrl);

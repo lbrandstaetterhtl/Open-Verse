@@ -454,8 +454,8 @@ function MembersManager({ communityId }: { communityId: number }) {
       setInviteUserId("");
       setInviteDialogOpen(false);
       toast({
-        title: t("mod_panel.requests.approved_title"),
-        description: t("mod_panel.requests.approved_desc"),
+        title: t("mod_panel.members.invite_sent_title", "Invitation sent"),
+        description: t("mod_panel.members.invite_sent_desc", "The user becomes a member once they accept the invitation."),
       });
     },
     onError: (err: Error) => {

@@ -784,6 +784,9 @@ describe("communities: private communities and join requests", () => {
     outsider = await socialUser("vx");
     await giveKarma(admin, owner.id, 200);
     community = await createCommunity(owner.client, { name: `Private ${RUN_ID}`, description: "secret club", isPrivate: true });
+    // Only members can be made moderators (SEC-016)
+    assert.equal((await mod.client.post(`/api/communities/${community.id}/join`)).status, 202);
+    await expectStatus(await owner.client.post(`/api/communities/${community.id}/requests/${mod.id}/approve`), 200);
     await expectStatus(await owner.client.post(`/api/communities/${community.id}/moderators`, { userId: mod.id }), 200);
   });
 
@@ -970,11 +973,13 @@ describe("communities: roles and moderation", () => {
     assert.equal((await mod.client.delete(`/api/communities/${cid}/members/${k.id}`)).status, 404, "kick a non-member");
   });
 
-  test("a moderator can invite; the invitee becomes a member and is notified", async () => {
+  test("a moderator can invite; the invitee is notified and becomes a member by accepting (SEC-016)", async () => {
     const i = await socialUser("ri");
     await expectStatus(await mod.client.post(`/api/communities/${cid}/invite`, { userId: i.id }), 200);
+    assert.equal((await membersOf(owner.client, cid)).find((m) => m.userId === i.id), undefined, "member without consent");
+    assert.ok((await notificationsOf(i.client)).some((n) => n.type === "community_invite" && n.communityId === cid));
+    await expectStatus(await i.client.post(`/api/communities/${cid}/join`), 200);
     assert.equal((await membersOf(owner.client, cid)).find((m) => m.userId === i.id)?.role, "member");
-    assert.ok((await notificationsOf(i.client)).some((n) => n.type === "community_join_approved" && n.communityId === cid));
     assert.equal((await mod.client.post(`/api/communities/${cid}/invite`, { userId: i.id })).status, 400, "already a member");
     assert.equal((await mod.client.post(`/api/communities/${cid}/invite`, { userId: 999999999 })).status, 404);
     assert.equal((await mod.client.post(`/api/communities/${cid}/invite`, {})).status, 400);

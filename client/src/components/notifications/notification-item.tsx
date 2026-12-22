@@ -60,6 +60,7 @@ export function NotificationItem({ notification, onClose }: NotificationItemProp
       case "community_join_approved":
         return <CheckCircle2 className="h-4 w-4 text-primary" />;
       case "community_join_request":
+      case "community_invite":
         return <Users className="h-4 w-4 text-star" />;
       case "community_kick":
         return <ShieldAlert className="h-4 w-4 text-destructive" />;
