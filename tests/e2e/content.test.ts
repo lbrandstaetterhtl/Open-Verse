@@ -15,8 +15,8 @@ import {
   sniff,
   GIF_1X1,
   MP4_STUB,
-  WEBM_STUB,
 } from "./helpers/content";
+import { mp4, webm } from "./helpers/media";
 
 const admin = new Client();
 
@@ -1018,8 +1018,9 @@ describe("content: media uploads", () => {
 
   for (const [label, data, type, mediaType] of [
     ["GIF", GIF_1X1, "image/gif", "image"],
-    ["MP4", MP4_STUB, "video/mp4", "video"],
-    ["WebM", WEBM_STUB, "video/webm", "video"],
+    // SEC-017: videos must be complete containers, a signature alone is rejected
+    ["MP4", mp4(), "video/mp4", "video"],
+    ["WebM", webm(), "video/webm", "video"],
   ] as const) {
     test(`${label} upload is stored and served with its content type and nosniff`, async () => {
       const res = await upload(label.toLowerCase(), { data, type, name: `clip.${label.toLowerCase()}` });

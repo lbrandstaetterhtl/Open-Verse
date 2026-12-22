@@ -12,6 +12,7 @@ import {
     UploadTypeError,
 } from "../utils/file-upload";
 import { checkContent } from "../services/moderation";
+import { sanitizeVideo, VideoRejectedError } from "../utils/video-container";
 import { postCooldownRemaining } from "../utils/post-cooldown";
 import { logSecurityEvent } from "../utils/logger";
 import { notificationService } from "../services/notification-service";
@@ -196,6 +197,18 @@ router.post("/", isAuthenticated, receivePostMedia, async (req, res) => {
                         return res.status(400).json({ error: "The image dimensions are too large", code: "IMAGE_TOO_LARGE" });
                     }
                     return res.status(400).json({ error: "The file is not a valid image", code: "INVALID_IMAGE" });
+                }
+            } else {
+                // SEC-017: parse the container and remove location/device/time metadata
+                try {
+                    await sanitizeVideo(uploadedFile.path, uploadedFile.mimetype);
+                } catch (error) {
+                    if (!(error instanceof VideoRejectedError)) throw error;
+                    logSecurityEvent({ type: 'FILE_UPLOAD_REJECTED', details: { reason: `Video rejected: ${error.message}`, mime: uploadedFile.mimetype } });
+                    if (error.code === "VIDEO_METADATA_TRACK") {
+                        return res.status(400).json({ error: "Videos with location or sensor data tracks are not supported", code: "VIDEO_METADATA_TRACK" });
+                    }
+                    return res.status(400).json({ error: "The file is not a valid video", code: "INVALID_VIDEO" });
                 }
             }
 
