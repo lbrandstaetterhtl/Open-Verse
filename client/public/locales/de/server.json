@@ -256,5 +256,6 @@
   "registration_is_currently_disabled": "Die Registrierung ist derzeit deaktiviert",
   "this_password_is_too_common_please_choose_another_one": "Dieses Passwort ist zu verbreitet. Bitte wähle ein anderes.",
   "website_must_be_an_http_s_url": "Die Website muss eine http(s)-URL sein",
-  "too_many_attempts_please_try_again_later": "Zu viele Versuche, bitte versuche es später erneut"
+  "too_many_attempts_please_try_again_later": "Zu viele Versuche, bitte versuche es später erneut",
+  "too_many_uploads_please_wait_a_few_minutes": "Zu viele Uploads, bitte warte ein paar Minuten"
 }

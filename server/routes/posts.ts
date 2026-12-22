@@ -12,6 +12,7 @@ import {
     UploadTypeError,
 } from "../utils/file-upload";
 import { checkContent } from "../services/moderation";
+import { postCooldownRemaining } from "../utils/post-cooldown";
 import { logSecurityEvent } from "../utils/logger";
 import { notificationService } from "../services/notification-service";
 import { SettingsService } from "../services/settings";
@@ -155,6 +156,26 @@ router.post("/", isAuthenticated, receivePostMedia, async (req, res) => {
             title: title || (content ? (content.length > 50 ? content.slice(0, 47) + "..." : content) : "New Post"),
         };
 
+        // FEATURE [SEC-010]: Post cooldown, checked atomically with the insert (CONTENT-11)
+        let cooldownSeconds = 30;
+        try {
+            cooldownSeconds = Number(await SettingsService.get("content", "post_cooldown_seconds", 30)) || 0;
+        } catch (error) {
+            console.error("Error reading post cooldown:", error);
+        }
+        // SEC-007: answer the cooldown before any upload is processed (the atomic check at the insert stays)
+        if (uploadedFile) {
+            const remaining = await postCooldownRemaining(user.id, cooldownSeconds);
+            if (remaining > 0) {
+                return res.status(429).json({
+                    error: "Please wait before posting again",
+                    code: "POST_COOLDOWN",
+                    params: { seconds: remaining },
+                    remainingSeconds: remaining,
+                });
+            }
+        }
+
         if (uploadedFile) {
             const isImage = uploadedFile.mimetype.startsWith("image/");
             if (isImage && uploadedFile.size > IMAGE_LIMIT) {
@@ -184,13 +205,6 @@ router.post("/", isAuthenticated, receivePostMedia, async (req, res) => {
             postData.mediaType = isImage ? "image" : "video";
         }
 
-        // FEATURE [SEC-010]: Post cooldown, checked atomically with the insert (CONTENT-11)
-        let cooldownSeconds = 30;
-        try {
-            cooldownSeconds = Number(await SettingsService.get("content", "post_cooldown_seconds", 30)) || 0;
-        } catch (error) {
-            console.error("Error reading post cooldown:", error);
-        }
         const created = await storage.getContentStore().createPostWithCooldown(postData, cooldownSeconds);
         if ("remainingSeconds" in created) {
             const remaining = created.remainingSeconds;

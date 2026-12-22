@@ -1,5 +1,6 @@
 import fs from "node:fs";
-import multer from "multer";
+import multer, { type Multer } from "multer";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
 import path from "node:path";
 import sharp, { type Metadata } from "sharp";
 import { logSecurityEvent } from "./logger";
@@ -54,11 +55,22 @@ export async function checkFileSignature(filepath: string, mimetype: string): Pr
 /** Largest image or animation frame (width × height) that is decoded at all; stops decompression bombs (ATK-UPLOAD-3). */
 export const MAX_IMAGE_PIXELS = 50_000_000;
 /**
- * Largest animated GIF/WebP in total (width × height × frames). Frames are decoded one after another, so this
- * bounds the decoding work, not the memory; e.g. 1920×1080 with 700 frames still fits, a "bomb" of thousands
- * of huge frames does not.
+ * SEC-007: Largest animated GIF/WebP in total (width × height × frames). Decoding and re-encoding costs roughly
+ * 30 ms CPU per megapixel, so this keeps one animation at a few seconds of work; e.g. 480×270 with 900 frames
+ * or 1280×720 with 130 frames still fit. (The old budget of 1.5 gigapixels meant ~45 s of work per upload.)
  */
-export const MAX_ANIMATION_PIXELS = 1_500_000_000;
+export const MAX_ANIMATION_PIXELS = 120_000_000;
+/** SEC-007: one frame of an animation (huge single frames are what makes an animation expensive). */
+export const MAX_ANIMATION_FRAME_PIXELS = 4096 * 4096;
+/** SEC-007: frames per animation. */
+export const MAX_ANIMATION_FRAMES = 1000;
+/** SEC-007: a single sharp job is aborted after this many seconds (libvips stops the pipeline). */
+const IMAGE_JOB_TIMEOUT_SECONDS = 15;
+/**
+ * SEC-007: at most this many image jobs run at the same time, the others wait in line. libuv has 4 threads
+ * by default; leaving two free keeps file access, gzip and bcrypt (login) working while images are processed.
+ */
+const IMAGE_JOB_CONCURRENCY = 2;
 
 /** Thrown by sanitizeImage: the upload is not a usable image. `code` tells the route which answer to give. */
 export class ImageRejectedError extends Error {
@@ -67,6 +79,28 @@ export class ImageRejectedError extends Error {
         this.name = "ImageRejectedError";
     }
 }
+
+let activeImageJobs = 0;
+const waitingImageJobs: Array<() => void> = [];
+
+/** SEC-007: runs one sharp job inside the global limit of IMAGE_JOB_CONCURRENCY parallel jobs. */
+export async function runImageJob<T>(job: () => Promise<T>): Promise<T> {
+    if (activeImageJobs < IMAGE_JOB_CONCURRENCY) {
+        activeImageJobs++;
+    } else {
+        // The slot is handed over by the finishing job (activeImageJobs stays the same).
+        await new Promise<void>((resolve) => waitingImageJobs.push(resolve));
+    }
+    try {
+        return await job();
+    } finally {
+        const next = waitingImageJobs.shift();
+        if (next) next();
+        else activeImageJobs--;
+    }
+}
+
+const isTimeout = (error: unknown) => /timeout/i.test(String((error as Error)?.message ?? ""));
 
 // SEC-003: Image sanitization. Every image is decoded and re-encoded in its own format (so the file name's
 // extension, and with it the served Content-Type, keeps matching the bytes — CONTENT-15 / ATK-UPLOAD-7).
@@ -77,6 +111,10 @@ export async function sanitizeImage(filepath: string): Promise<void> {
     if (!['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) {
         return; // not an image (videos are only signature-checked)
     }
+    return runImageJob(() => sanitizeImageNow(filepath, ext));
+}
+
+async function sanitizeImageNow(filepath: string, ext: string): Promise<void> {
     const animated = ext === '.gif' || ext === '.webp';
     const tmpPath = `${filepath}.sanitized`;
 
@@ -92,13 +130,18 @@ export async function sanitizeImage(filepath: string): Promise<void> {
     const frames = animated ? Math.max(meta.pages ?? 1, 1) : 1;
     const totalPixels = framePixels * frames;
     if (framePixels > MAX_IMAGE_PIXELS) throw new ImageRejectedError("IMAGE_TOO_LARGE", `image has ${framePixels} pixels per frame`);
-    if (totalPixels > MAX_ANIMATION_PIXELS) throw new ImageRejectedError("IMAGE_TOO_LARGE", `animation has ${totalPixels} pixels`);
+    if (frames > 1) {
+        if (framePixels > MAX_ANIMATION_FRAME_PIXELS) throw new ImageRejectedError("IMAGE_TOO_LARGE", `animation frame has ${framePixels} pixels`);
+        if (frames > MAX_ANIMATION_FRAMES) throw new ImageRejectedError("IMAGE_TOO_LARGE", `animation has ${frames} frames`);
+        if (totalPixels > MAX_ANIMATION_PIXELS) throw new ImageRejectedError("IMAGE_TOO_LARGE", `animation has ${totalPixels} pixels`);
+    }
 
     try {
         // Write to a temporary file first: sharp refuses to use the same file as input and output.
         // An animation is decoded as one tall image of all frames, so sharp's own limit is the total here
         // (each frame was checked against MAX_IMAGE_PIXELS above).
-        let img = sharp(filepath, { limitInputPixels: animated ? MAX_ANIMATION_PIXELS : MAX_IMAGE_PIXELS, animated, failOn: "error" });
+        let img = sharp(filepath, { limitInputPixels: animated ? Math.max(MAX_ANIMATION_PIXELS, MAX_IMAGE_PIXELS) : MAX_IMAGE_PIXELS, animated, failOn: "error" })
+            .timeout({ seconds: IMAGE_JOB_TIMEOUT_SECONDS });
         if (ext === '.gif') {
             img = img.gif();
         } else if (ext === '.webp') {
@@ -113,6 +156,7 @@ export async function sanitizeImage(filepath: string): Promise<void> {
     } catch (error) {
         await fs.promises.unlink(tmpPath).catch(() => {});
         console.error(`[sanitizeImage] Failed to process ${filepath}:`, error);
+        if (isTimeout(error)) throw new ImageRejectedError("IMAGE_TOO_LARGE", `image processing took longer than ${IMAGE_JOB_TIMEOUT_SECONDS} s`);
         throw new ImageRejectedError("INVALID_IMAGE", `image could not be re-encoded: ${(error as Error).message}`);
     }
 }
@@ -126,6 +170,68 @@ if (!fs.existsSync(UPLOADS_DEST)) {
 export const POST_MEDIA_TYPES = ["image/jpeg", "image/png", "image/gif", "video/mp4", "video/webm"];
 export const POST_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
 
+// SEC-007: uploads per account. Every upload costs disk I/O and an image job, so one account gets
+// UPLOADS_PER_WINDOW multipart uploads per UPLOAD_WINDOW_MS (posts, profile images and theme backgrounds together)
+// and at most UPLOADS_IN_FLIGHT at the same time (avatar and cover may be uploaded in parallel). Kept in memory,
+// like the other per-account limits of this process.
+const UPLOAD_WINDOW_MS = 15 * 60 * 1000;
+const UPLOADS_PER_WINDOW = 20;
+const UPLOADS_IN_FLIGHT = 2;
+const uploadTimes = new Map<number, number[]>();
+const uploadsInFlight = new Map<number, number>();
+
+const pruneUploadTimes = setInterval(() => {
+    const cutoff = Date.now() - UPLOAD_WINDOW_MS;
+    uploadTimes.forEach((times, userId) => {
+        const recent = times.filter((t) => t > cutoff);
+        if (recent.length === 0) uploadTimes.delete(userId);
+        else uploadTimes.set(userId, recent);
+    });
+}, UPLOAD_WINDOW_MS);
+pruneUploadTimes.unref?.();
+
+/** Counts the upload against the account's budget; answers 429 itself when the budget is used up. */
+function uploadBudget(req: Request, res: Response, next: NextFunction) {
+    const userId = (req.user as { id?: number } | undefined)?.id;
+    // Not logged in (the route answers 401) or not a multipart body (multer does not read it): nothing to count.
+    if (!userId || !req.is("multipart/form-data")) return next();
+    const now = Date.now();
+    const recent = (uploadTimes.get(userId) ?? []).filter((t) => t > now - UPLOAD_WINDOW_MS);
+    const inFlight = uploadsInFlight.get(userId) ?? 0;
+    if (recent.length >= UPLOADS_PER_WINDOW || inFlight >= UPLOADS_IN_FLIGHT) {
+        uploadTimes.set(userId, recent);
+        logSecurityEvent({ type: 'FILE_UPLOAD_REJECTED', details: { reason: 'Upload rate limit', userId, inFlight, recent: recent.length } });
+        return res.status(429).json({ error: "Too many uploads, please wait a few minutes", code: "UPLOAD_RATE_LIMITED" });
+    }
+    recent.push(now);
+    uploadTimes.set(userId, recent);
+    uploadsInFlight.set(userId, inFlight + 1);
+    let released = false;
+    res.on("close", () => {
+        if (released) return;
+        released = true;
+        const left = (uploadsInFlight.get(userId) ?? 1) - 1;
+        if (left > 0) uploadsInFlight.set(userId, left);
+        else uploadsInFlight.delete(userId);
+    });
+    next();
+}
+
+/** The parts of multer the routes use, with the per-account upload budget in front. */
+export interface GuardedUpload {
+    single(field: string): RequestHandler;
+    any(): RequestHandler;
+}
+
+function withUploadBudget(upload: Multer): GuardedUpload {
+    const guard = (inner: RequestHandler): RequestHandler => (req, res, next) =>
+        uploadBudget(req, res, (err?: unknown) => (err ? next(err) : inner(req, res, next)));
+    return {
+        single: (field) => guard(upload.single(field)),
+        any: () => guard(upload.any()),
+    };
+}
+
 /** A file whose MIME type is not accepted by the upload. */
 export class UploadTypeError extends Error {
     constructor(public mimetype: string) {
@@ -135,7 +241,7 @@ export class UploadTypeError extends Error {
 }
 
 // Dedicated multer config for posts
-export const postUpload = multer({
+export const postUpload = withUploadBudget(multer({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
@@ -169,10 +275,10 @@ export const postUpload = multer({
     },
     // One file per post (CONTENT-20); text fields stay small (the post body itself is limited by its schema).
     limits: { fileSize: POST_MEDIA_MAX_BYTES, files: 1, fields: 20, fieldSize: 256 * 1024 }
-});
+}));
 
 // Dedicated multer config for theme background images
-export const themeBackgroundUpload = multer({
+export const themeBackgroundUpload = withUploadBudget(multer({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
@@ -202,11 +308,11 @@ export const themeBackgroundUpload = multer({
         }
     },
     limits: { fileSize: 5 * 1024 * 1024 } // 5MB max for theme backgrounds
-});
+}));
 export const PROFILE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 // Dedicated multer config for user profile images (avatars, cover images)
-export const profileUpload = multer({
+export const profileUpload = withUploadBudget(multer({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
@@ -236,7 +342,7 @@ export const profileUpload = multer({
     },
     // Phone photos are often several MB; they are shrunk by processProfileImage afterwards.
     limits: { fileSize: PROFILE_IMAGE_MAX_BYTES, files: 1 }
-});
+}));
 
 // Final size of stored profile images. Avatars are square, covers keep their aspect ratio.
 const PROFILE_IMAGE_SIZE = {
@@ -253,11 +359,13 @@ export async function processProfileImage(filepath: string, type: "avatar" | "co
     const { width, height, fit } = PROFILE_IMAGE_SIZE[type];
     const target = filepath.replace(/\.[^./\\]+$/, "") + ".webp";
     try {
-        await sharp(filepath, { limitInputPixels: MAX_IMAGE_PIXELS })
+        // SEC-007: same global job limit and timeout as sanitizeImage
+        await runImageJob(() => sharp(filepath, { limitInputPixels: MAX_IMAGE_PIXELS })
+            .timeout({ seconds: IMAGE_JOB_TIMEOUT_SECONDS })
             .rotate() // apply EXIF orientation, metadata is dropped on output
             .resize({ width, height, fit, position: "attention", withoutEnlargement: true })
             .webp({ quality: 82, effort: 4, smartSubsample: true })
-            .toFile(target === filepath ? `${target}.tmp` : target);
+            .toFile(target === filepath ? `${target}.tmp` : target));
         if (target === filepath) await fs.promises.rename(`${target}.tmp`, target);
         else await fs.promises.unlink(filepath).catch(() => {});
         return path.basename(target);
