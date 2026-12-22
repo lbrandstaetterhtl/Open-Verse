@@ -100,6 +100,8 @@ services:
       AUTO_PUNISHMENT_WHITELIST: ${AUTO_PUNISHMENT_WHITELIST:-}
       # Optional external services
       SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      # Public base URL for links in emails (optional)
+      APP_URL: ${APP_URL:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
     volumes:
       # Persist user-uploaded files
