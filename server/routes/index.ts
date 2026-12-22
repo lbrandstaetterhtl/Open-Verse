@@ -5,7 +5,9 @@ import rateLimit from "express-rate-limit";
 import { WebSocketServer } from 'ws';
 
 import { setupSession, registerAuthRoutes, validateCsrf, isAccountBanned, createCsrfToken } from "../auth";
-import { staffOnly, sendApiNotFound } from "../middleware/auth";
+import { staffOnly, sendApiNotFound, isStaffUser } from "../middleware/auth";
+import { staffNetworkGuard, staffNetworkAllowed } from "../middleware/staff-network";
+import { clientIpOf } from "../middleware/client-ip";
 import { staffAssetGuard, isStaffAssetPath } from "../staff-assets";
 import { storage } from "../storage";
 import { addConnection, removeConnection } from "../services/websocket";
@@ -138,6 +140,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // routes too.
     setupSession(app, sessionParser, (req) => req.path.startsWith("/api") || isStaffAssetPath(req.path));
 
+    // 3.1. Admin IP allowlist (SEC-012): a staff session from an address outside security.admin_ip_allowlist
+    // may use no staff power at all (any route, staff files, WebSocket); fails closed. See staff-network.ts.
+    app.use(staffNetworkGuard);
+
     // 3.2. Staff-only static files (assets/staff-*.js, staff translation namespaces): 404 unless the session
     // belongs to an admin or owner. Must run before express.static (server/vite.ts serveStatic).
     app.use(staffAssetGuard);
@@ -233,22 +239,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // same answer as for an API path that does not exist (404 {"error":"Not found"}), so they cannot tell
     // which staff routes exist. Staff without a route's permission still get 403 from hasPermission.
     app.use(["/api/admin", "/api/security", "/api/monitoring"], staffOnly);
-
-    // Admin IP allowlist (setting security.admin_ip_allowlist, comma-separated; empty = off)
-    app.use("/api/admin", async (req, res, next) => {
-        try {
-            const raw = String((await SettingsService.get("security", "admin_ip_allowlist", "")) ?? "");
-            const allowed = raw.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
-            if (allowed.length === 0) return next();
-            const ip = (req.ip || "").replace(/^::ffff:/, "");
-            if (allowed.some((a) => a.replace(/^::ffff:/, "") === ip)) return next();
-            logger.warn('security', "Admin request from an address outside admin_ip_allowlist", { ip, path: req.path });
-            return res.status(403).json({ error: "Forbidden" });
-        } catch (err) {
-            logger.error('security', "admin_ip_allowlist check failed", err);
-            return next();
-        }
-    });
 
     app.get("/api/feed/communities", async (req, res) => {
         if (!req.isAuthenticated()) {
@@ -365,6 +355,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 const user = await storage.getUser(userId);
                 if (!user || currentSession.authStamp !== passwordStamp(user.password) || (await isAccountBanned(user))) {
                     return reject('401 Unauthorized');
+                }
+                // Staff sockets carry staff events (new reports, private communities): admin IP allowlist (SEC-012)
+                if (isStaffUser(user) && !(await staffNetworkAllowed(clientIpOf(app, req)))) {
+                    return reject('403 Forbidden');
                 }
                 wss.handleUpgrade(req, socket, head, (ws) => {
                     wss.emit('connection', ws, req);
