@@ -13,8 +13,24 @@ function escapeHtml(str: string): string {
   return str.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
+/** Whether outgoing email is set up (a SendGrid API key). */
+export function isEmailConfigured(): boolean {
+  return !!sendgridApiKey && sendgridApiKey.startsWith("SG.");
+}
+
+/**
+ * Public base URL of the app for links in emails: APP_URL (e.g. https://forum.example.org), REPLIT_DOMAIN as the
+ * older name. Without it no link can be built, so nothing is sent.
+ */
+function appBaseUrl(): string {
+  const base = (process.env.APP_URL || process.env.REPLIT_DOMAIN || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/[^\s/]+/.test(base)) throw new Error("APP_URL is not configured (needed for links in emails)");
+  return base;
+}
+
 export async function sendVerificationEmail(email: string, username: string, token: string) {
-  const verificationLink = `${process.env.REPLIT_DOMAIN}/verify-email?token=${token}`;
+  // Redeemed by GET /api/verify-email (server/auth.ts), which redirects into the app
+  const verificationLink = `${appBaseUrl()}/api/verify-email?token=${encodeURIComponent(token)}`;
   const safeUsername = escapeHtml(username);
 
   const msg = {

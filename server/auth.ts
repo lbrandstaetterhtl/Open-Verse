@@ -7,7 +7,7 @@ import { storage } from "./storage";
 import { db } from "./db";
 import type { User as SelectUser } from "@shared/schema";
 import { bans, updateProfileSchema, updatePasswordSchema, insertUserSchema } from "@shared/schema";
-import { sendVerificationEmail } from "./utils/email";
+import { sendEmailVerification, restartEmailVerification, redeemEmailVerification } from "./security/email-verification";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { activityLogger } from "./services/activity-logger";
@@ -29,24 +29,6 @@ declare global {
       adminGroup?: import("@shared/schema").AdminGroup;
     }
   }
-}
-
-function generateVerificationToken(): string {
-  return randomBytes(32).toString("hex");
-}
-
-async function createVerificationToken(userId: number): Promise<string> {
-  const token = generateVerificationToken();
-  const expiresAt = new Date();
-  expiresAt.setHours(expiresAt.getHours() + 24); // Token expires in 24 hours
-
-  await storage.createVerificationToken({
-    token,
-    userId,
-    expiresAt,
-  });
-
-  return token;
 }
 
 /** A new random CSRF token (stored in the session by GET /api/csrf-token and at login/registration). */
@@ -462,17 +444,12 @@ export function registerAuthRoutes(app: Express) {
         // Don't block registration
       }
 
-      // Only attempt email verification if SendGrid is properly configured
-      if (process.env.SENDGRID_API_KEY && process.env.SENDGRID_API_KEY.startsWith("SG.")) {
-        try {
-          const verificationToken = await createVerificationToken(user.id);
-          await sendVerificationEmail(user.email, user.username, verificationToken);
-        } catch (emailErr) {
-          logger.error('system', "Error sending verification email", emailErr, { userId: user.id });
-          // Continue with registration even if email fails
-        }
-      } else {
-        logger.debug("SendGrid API key not configured - skipping verification email");
+      // Verification link (only when email is configured; redeemed by GET /api/verify-email)
+      try {
+        await sendEmailVerification(user);
+      } catch (emailErr) {
+        logger.error('system', "Error sending verification email", emailErr, { userId: user.id });
+        // Continue with registration even if email fails
       }
 
       const created = user;
@@ -575,6 +552,17 @@ export function registerAuthRoutes(app: Express) {
     });
   });
 
+  // Link from the verification email (SEC-026): redeems the token once and returns to the app.
+  app.get("/api/verify-email", async (req, res) => {
+    let verified = false;
+    try {
+      verified = await redeemEmailVerification(req.query.token);
+    } catch (err) {
+      logger.error('auth', "Email verification failed", err);
+    }
+    res.redirect(302, `/?email_verified=${verified ? 1 : 0}`);
+  });
+
   app.get("/api/user", (req, res) => {
     if (!req.isAuthenticated()) {
       logger.debug("Unauthenticated access attempt to /api/user");
@@ -604,17 +592,39 @@ export function registerAuthRoutes(app: Express) {
         }
       }
 
-      if (typeof update.email === "string") {
-        const emailKey = String(req.user!.id);
-        if (emailConflicts.isLocked(emailKey)) {
+      // Changing the email address (SEC-026): needs the current password (a taken-over session must not redirect
+      // the account's contact address) and the new address starts unverified.
+      let emailChanged = false;
+      if (typeof update.email === "string" && update.email === req.user!.email) {
+        delete update.email;
+      } else if (typeof update.email === "string") {
+        const key = String(req.user!.id);
+        if (passwordFailures.isLocked(key) || emailConflicts.isLocked(key)) {
           return res.status(429).send("Too many attempts, please try again later");
+        }
+        const currentPassword = req.body?.currentPassword;
+        if (typeof currentPassword !== "string" || !currentPassword || currentPassword.length > 1024) {
+          return res.status(400).json({
+            error: "Enter your current password to change the email address",
+            code: "CURRENT_PASSWORD_REQUIRED",
+          });
+        }
+        const account = await storage.getUser(req.user!.id);
+        if (!account) return res.sendStatus(401);
+        const { isValid } = await verifyPassword(currentPassword, account.password);
+        if (!isValid) {
+          passwordFailures.fail(key);
+          return res.status(400).json({ error: "Current password is incorrect", code: "CURRENT_PASSWORD_INVALID" });
         }
         const existingEmail = await storage.getUserByEmail(update.email);
         if (existingEmail && existingEmail.id !== req.user!.id) {
-          emailConflicts.fail(emailKey);
+          emailConflicts.fail(key);
           return res.status(400).send("Email already registered");
         }
+        update.emailVerified = 0;
+        emailChanged = true;
       }
+      if (Object.keys(update).length === 0) return res.json(toSelfUser(req.user));
 
       // Profile images must come from our own upload endpoint (or be cleared). An unchanged value
       // is always fine, so older accounts with other URLs can still save the rest of the form.
@@ -635,6 +645,13 @@ export function registerAuthRoutes(app: Express) {
         if (field === "username") return res.status(400).send("Username already taken");
         if (field === "email") return res.status(400).send("Email already registered");
         throw err;
+      }
+      if (emailChanged) {
+        try {
+          await restartEmailVerification(updatedUser);
+        } catch (emailErr) {
+          logger.error('auth', "Verification email for the new address failed", emailErr, { userId: updatedUser.id });
+        }
       }
       res.json(toSelfUser(updatedUser));
     } catch (err) {

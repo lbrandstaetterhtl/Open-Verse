@@ -359,6 +359,40 @@ export class UserStorage {
     await db.delete(verificationTokens).where(eq(verificationTokens.token, hashToken(token)));
   }
 
+  /**
+   * Redeems an email verification token (SEC-026): it is deleted in the same statement that reads it, so it
+   * works once, also for parallel clicks. Returns the account id if the token existed and had not expired.
+   */
+  async consumeVerificationToken(token: string): Promise<number | undefined> {
+    const hashed = hashToken(token);
+    const sqlite = getSqlite();
+    if (process.env.USE_SQLITE === "true" && sqlite) {
+      const row = sqlite.transaction(() => {
+        const found = sqlite.prepare("SELECT user_id, expires_at FROM verification_tokens WHERE token = ?").get(hashed);
+        if (found) sqlite.prepare("DELETE FROM verification_tokens WHERE token = ?").run(hashed);
+        return found;
+      })();
+      if (!row || !(new Date(row.expires_at).getTime() > Date.now())) return undefined;
+      return Number(row.user_id);
+    }
+    const [row] = await db
+      .delete(verificationTokens)
+      .where(eq(verificationTokens.token, hashed))
+      .returning({ userId: verificationTokens.userId, expiresAt: verificationTokens.expiresAt });
+    if (!row || !(row.expiresAt instanceof Date) || row.expiresAt.getTime() <= Date.now()) return undefined;
+    return row.userId;
+  }
+
+  /** Removes all outstanding verification links of an account (its address changed: they were sent elsewhere). */
+  async deleteVerificationTokensForUser(userId: number): Promise<void> {
+    const sqlite = getSqlite();
+    if (process.env.USE_SQLITE === "true" && sqlite) {
+      sqlite.prepare("DELETE FROM verification_tokens WHERE user_id = ?").run(userId);
+      return;
+    }
+    await db.delete(verificationTokens).where(eq(verificationTokens.userId, userId));
+  }
+
   async verifyUserEmail(userId: number): Promise<void> {
     const sqlite = getSqlite();
     if (process.env.USE_SQLITE === "true" && sqlite) {

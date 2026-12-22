@@ -831,13 +831,14 @@ describe("AUTH PATCH /api/profile", () => {
     const a = await makeUser("mailown");
     const b = await makeUser("mailchg");
     const newEmail = `${uniqueName("newmail")}@e2e.test`;
-    await expectStatus(await b.client.patch("/api/profile", { email: newEmail }), 200);
+    // Since SEC-026 an email change needs the current password
+    await expectStatus(await b.client.patch("/api/profile", { email: newEmail, currentPassword: b.password }), 200);
     assert.equal((await me(b.client)).email, newEmail);
 
-    const dup = await b.client.patch("/api/profile", { email: a.email });
+    const dup = await b.client.patch("/api/profile", { email: a.email, currentPassword: b.password });
     assert.equal(dup.status, 400);
 
-    const dupCase = await b.client.patch("/api/profile", { email: a.email.toUpperCase() });
+    const dupCase = await b.client.patch("/api/profile", { email: a.email.toUpperCase(), currentPassword: b.password });
     assert.equal(dupCase.status, 400, `email ${a.email.toUpperCase()} accepted although ${a.email} exists`);
   });
 
