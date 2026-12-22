@@ -8,7 +8,7 @@ Branch: `claude/loving-mccarthy-2qremi` (neu von `main` nach dem Merge von PR 20
 
 | Phase | Stand |
 |---|---|
-| 0 – Ausgangslage | in Arbeit |
+| 0 – Ausgangslage | fertig |
 | 1 – Security-Audit | offen |
 | 2 – Lücken fixen | offen |
 | 3 – Code kürzen und neu schreiben | offen |
@@ -50,7 +50,8 @@ Kandidaten für das Audit (als `test.todo` markiert, noch nicht behoben):
 2. Ein Admin mit Ticket-Berechtigung kann Antworten des Owners umschreiben und löschen (`server/services/ticket-service.ts:316`).
 3. Ticket-Ersteller sehen bei Systemeinträgen den Verifiziert-Status des handelnden Mitarbeiters (`server/services/ticket-service.ts:30`).
 4. UI: Auf eigenen Beiträgen wird „Melden“ angezeigt, obwohl der Server das Melden eigener Inhalte ablehnt.
+5. UI Handy: Das Formular „Ticket erstellen“ läuft rechts über den Bildschirmrand hinaus (390 px Breite).
 
 ## Offen / nächste Schritte
 
-- Angriffsfläche erfassen → `docs/audit/ATTACK_SURFACE.md` (läuft)
+- Phase 1 starten: Audit je Bereich anhand von `docs/audit/ATTACK_SURFACE.md` (144 Routen + 9 Sonderpfade, 30 Auffälligkeiten als Startpunkte)
