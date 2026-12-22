@@ -71,3 +71,71 @@ export async function holdsAll(user: any, wanted: Iterable<string>): Promise<boo
     const mine = await permissionsOf(user);
     return Array.from(wanted).every((p) => mine.has(p as AdminPermission));
 }
+
+/**
+ * What a staff member does to an account:
+ * - "edit": profile fields (name, email, bio, verified …)
+ * - "sanction": setting or lifting freeze, shadow ban or karma
+ * - "ban" / "unban": account bans (also bulk)
+ * - "delete": deleting the account
+ * - "group": changing the account's admin group
+ */
+export type AccountAction = "edit" | "sanction" | "ban" | "unban" | "delete" | "group";
+
+export interface AccountActionDenial {
+    status: 403;
+    body: { error: string; code: string };
+}
+
+const deny = (error: string, code: string): AccountActionDenial => ({ status: 403, body: { error, code } });
+
+const SELF_CODES: Record<AccountAction, [string, string]> = {
+    edit: ["You cannot change your own account here", "SELF_ACTION"],
+    sanction: ["You cannot change sanctions on your own account", "SELF_SANCTION"],
+    ban: ["You cannot ban yourself", "SELF_BAN"],
+    unban: ["You cannot lift sanctions on your own account", "SELF_SANCTION"],
+    delete: ["You cannot delete your own account here", "SELF_DELETE"],
+    group: ["You cannot change your own admin group", "SELF_GROUP_CHANGE"],
+};
+
+/**
+ * The one rule for staff actions on accounts (SEC-002). Returns null when allowed, else the 403 answer.
+ * - Nobody sanctions, bans, unbans or deletes their own account; non-owners do nothing to their own account
+ *   through staff tools (an owner may still edit their own profile fields and group).
+ * - Only owners act on owner accounts.
+ * - An admin acts on another admin only when holding every permission the target holds.
+ * `target` must be the current database row (role, adminGroupId).
+ */
+export async function accountActionDenial(
+    actor: any,
+    target: { id: number; role: string; adminGroupId?: number | null },
+    action: AccountAction,
+): Promise<AccountActionDenial | null> {
+    if (!actor || (actor.role !== "owner" && actor.role !== "admin")) return deny("Forbidden", "FORBIDDEN");
+    const actorIsOwner = actor.role === "owner";
+    if (target.id === actor.id) {
+        if (actorIsOwner && (action === "edit" || action === "group")) return null;
+        const [error, code] = SELF_CODES[action];
+        return deny(error, code);
+    }
+    if (actorIsOwner) return null;
+    if (target.role === "owner") return deny("Only owners can change owner accounts", "OWNER_PROTECTED");
+    if (target.role === "admin" && !(await holdsAll(actor, await permissionsOf(target)))) {
+        return deny("You cannot act on an admin who holds permissions you do not have", "RANK_PROTECTED");
+    }
+    return null;
+}
+
+/** Boolean form of accountActionDenial. */
+export async function canActOnAccount(actor: any, target: { id: number; role: string; adminGroupId?: number | null }, action: AccountAction = "edit"): Promise<boolean> {
+    return (await accountActionDenial(actor, target, action)) === null;
+}
+
+/**
+ * Lifting a ban: besides the account rule for the banned user (if any), a ban an owner placed is lifted
+ * by owners only. `creatorRole` is the current role of the ban's creator (null for system bans).
+ */
+export function banLiftDenial(actor: any, creatorRole: string | null | undefined): AccountActionDenial | null {
+    if (actor?.role !== "owner" && creatorRole === "owner") return deny("Only owners can lift a ban placed by an owner", "OWNER_BAN");
+    return null;
+}

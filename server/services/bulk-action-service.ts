@@ -3,6 +3,7 @@ import { users, bans, bulkActionLogs, reports, posts } from "@shared/schema";
 import { and, eq, gt, inArray, isNotNull, lte, or } from "drizzle-orm";
 import { activityLogger } from "./activity-logger";
 import { logger } from "../logger";
+import { accountActionDenial, banLiftDenial, type AccountActionDenial } from "../utils/permissions";
 
 export interface BulkResult {
   success: number;
@@ -11,7 +12,8 @@ export interface BulkResult {
   errors: string[];
 }
 
-type Performer = { id: number; role: string };
+/** The acting staff member; adminGroupId is needed for the hierarchy rule (accountActionDenial). */
+type Performer = { id: number; role: string; adminGroupId?: number | null };
 
 /** An active ban: not revoked and either permanent or not yet expired (same rule as middleware/ban-check.ts). */
 export const activeBanCondition = () =>
@@ -43,6 +45,18 @@ export async function expireBans(): Promise<number> {
   return expired.length;
 }
 
+/**
+ * SEC-002: a ban an owner placed is lifted by owners only. `banRows` are the bans the actor is about to lift.
+ */
+export async function ownerBanLiftDenial(actor: Performer, banRows: Array<{ createdBy: number | null }>): Promise<AccountActionDenial | null> {
+  if (actor.role === "owner") return null;
+  const creatorIds = Array.from(new Set(banRows.map((b) => b.createdBy).filter((id): id is number => typeof id === "number")));
+  if (creatorIds.length === 0) return null;
+  const ownerCreators = await db.select({ id: users.id }).from(users)
+    .where(and(inArray(users.id, creatorIds), eq(users.role, "owner"))).limit(1);
+  return ownerCreators.length > 0 ? banLiftDenial(actor, "owner") : null;
+}
+
 let sweepTimer: NodeJS.Timeout | null = null;
 export function startBanExpirySweep(intervalMs = 5 * 60 * 1000) {
   if (sweepTimer) return;
@@ -69,6 +83,8 @@ class BulkActionService {
         if (!user) { fail(userId, "not found"); continue; }
         if (user.id === params.performedBy.id) { fail(userId, "you cannot ban yourself"); continue; }
         if (user.role === "owner") { fail(userId, "owners cannot be banned"); continue; }
+        const denied = await accountActionDenial(params.performedBy, user, "ban");
+        if (denied) { fail(userId, denied.body.error); continue; }
 
         const now = new Date();
         const expiresAt = params.durationHours ? new Date(now.getTime() + params.durationHours * 3600 * 1000) : null;
@@ -117,12 +133,16 @@ class BulkActionService {
     const results: BulkResult = { success: 0, failed: 0, errors: [] };
     for (const userId of params.userIds) {
       try {
-        const [user] = await db.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1);
+        const [user] = await db.select({ id: users.id, role: users.role, adminGroupId: users.adminGroupId }).from(users).where(eq(users.id, userId)).limit(1);
         if (!user) { results.failed++; results.errors.push(`User ${userId}: not found`); continue; }
+        const liftable = and(eq(bans.userId, userId), eq(bans.isActive, 1), or(eq(bans.banType, "account"), eq(bans.banType, "shadow")));
+        const pending = await db.select({ createdBy: bans.createdBy }).from(bans).where(liftable);
+        const denied = (await accountActionDenial(params.performedBy, user, "unban")) ?? (await ownerBanLiftDenial(params.performedBy, pending));
+        if (denied) { results.failed++; results.errors.push(`User ${userId}: ${denied.body.error}`); continue; }
         const now = new Date();
         const revoked = await db.update(bans)
           .set({ isActive: 0, revokedBy: params.performedBy.id, revokedAt: now, revokeReason: params.reason, updatedAt: now })
-          .where(and(eq(bans.userId, userId), eq(bans.isActive, 1), or(eq(bans.banType, "account"), eq(bans.banType, "shadow"))))
+          .where(liftable)
           .returning();
         for (const ban of revoked) await liftUserBanEffects(ban);
         results.success++;

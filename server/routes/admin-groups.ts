@@ -7,7 +7,7 @@ import { users } from "@shared/schema";
 import { hasPermission } from "../middleware/auth";
 import { insertAdminGroupSchema } from "@shared/schema";
 import { activityLogger } from "../services/activity-logger";
-import { isKnownPermission, parsePermissionList, holdsAll } from "../utils/permissions";
+import { isKnownPermission, parsePermissionList, holdsAll, accountActionDenial } from "../utils/permissions";
 import { validateIdParams } from "../utils/params";
 import { dbId, isPlainBody } from "../utils/admin-input";
 import { sendValidationError, sendInternalError } from "../utils/http-errors";
@@ -182,8 +182,9 @@ export async function checkGroupAssignment(
     if (groupId !== null && !(await storage.getAdminGroup(groupId))) return { status: 404, body: { error: "Group not found", code: "GROUP_NOT_FOUND" } };
     return null;
   }
-  if (target.id === caller.id) return { status: 403, body: { error: "You cannot change your own admin group", code: "SELF_GROUP_CHANGE" } };
-  if (target.role === "owner") return { status: 403, body: { error: "Only owners can change owner accounts", code: "OWNER_PROTECTED" } };
+  // SEC-002 hierarchy: never your own group, owners only by owners, admins only by staff holding all their permissions
+  const denied = await accountActionDenial(caller, target, "group");
+  if (denied) return denied;
   const newGroup = groupId === null ? null : await storage.getAdminGroup(groupId);
   if (groupId !== null && !newGroup) return { status: 404, body: { error: "Group not found", code: "GROUP_NOT_FOUND" } };
   const oldGroup = target.adminGroupId ? await storage.getAdminGroup(target.adminGroupId) : null;

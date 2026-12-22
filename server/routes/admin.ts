@@ -8,13 +8,13 @@ import { eq, desc, count, sql, and, or, inArray, like, getTableColumns } from "d
 import { activityLogger } from "../services/activity-logger";
 import rateLimit from "express-rate-limit";
 import { SettingsService } from "../services/settings";
-import { bulkActionService, liftUserBanEffects, activeBanCondition, startBanExpirySweep } from "../services/bulk-action-service";
+import { bulkActionService, liftUserBanEffects, activeBanCondition, startBanExpirySweep, ownerBanLiftDenial } from "../services/bulk-action-service";
 import { bans, autoPunishmentRules, autoPunishmentExecutions, insertAutoPunishmentRuleSchema } from "@shared/schema";
 import { hasPermission, isAdmin, isOwner } from "../middleware/auth";
 import { sanitizeUser } from "../storage";
 import { parsePagination } from "../utils/pagination";
 import { parseId, validateIdParams } from "../utils/params";
-import { userHasPermission } from "../utils/permissions";
+import { userHasPermission, accountActionDenial, type AccountActionDenial } from "../utils/permissions";
 import { dbId, text, isPlainBody, queryString } from "../utils/admin-input";
 import { checkGroupAssignment } from "./admin-groups";
 import { logger } from "../logger";
@@ -197,6 +197,9 @@ router.get("/reports", hasPermission("reports"), async (req, res) => {
 });
 
 const forbidden = (res: any, error: string, code: string) => res.status(403).json({ error, code });
+const sendDenial = (res: any, denial: AccountActionDenial) => res.status(denial.status).json(denial.body);
+/** Fields of PATCH /users/:id that sanction an account (setting or lifting them is a "sanction" action). */
+const SANCTION_FIELDS = ["isFrozen", "frozenUntil", "freezeReason", "isShadowBanned", "karma"];
 
 router.patch("/users/:id", hasPermission("users"), async (req, res) => {
     try {
@@ -218,10 +221,19 @@ router.patch("/users/:id", hasPermission("users"), async (req, res) => {
         const [target] = await db.select().from(users).where(eq(users.id, userId));
         if (!target) return res.status(404).json({ error: "User not found" });
 
-        // SECURITY [OWNER-PROTECTION]: only owners may change anything on an owner account
-        // (role, karma < 0 = locked out, freeze, email …), mirroring the DELETE rule below.
-        if (target.role === "owner" && !callerIsOwner) {
-            return forbidden(res, "Only owners can change owner accounts", "OWNER_PROTECTED");
+        // SECURITY [SEC-002]: one hierarchy rule for every account action (owners only by owners, admins only
+        // by staff holding all their permissions, no sanction changes on your own account).
+        const fields = Object.keys(updateData);
+        const action = fields.some((k) => SANCTION_FIELDS.includes(k)) ? "sanction"
+            : fields.every((k) => k === "adminGroupId") ? "group" : "edit";
+        const denied = await accountActionDenial(currentAdmin, target, action);
+        if (denied) return sendDenial(res, denied);
+        // Clearing the shadow flag lifts shadow bans: one an owner placed is lifted by owners only.
+        if (updateData.isShadowBanned !== undefined && !updateData.isShadowBanned && target.isShadowBanned) {
+            const shadowBans = await db.select({ createdBy: bans.createdBy }).from(bans)
+                .where(and(eq(bans.userId, userId), eq(bans.banType, "shadow"), activeBanCondition()));
+            const ownerBan = await ownerBanLiftDenial(currentAdmin, shadowBans);
+            if (ownerBan) return sendDenial(res, ownerBan);
         }
 
         // SECURITY [ROLES]: roles are granted by owners only (an admin role already allows moderation).
@@ -312,9 +324,9 @@ router.delete("/users/:id", hasPermission("users"), async (req, res) => {
         if (targetUser.role === "owner") {
             return res.status(403).json({ error: "System owners cannot be deleted through the dashboard." });
         }
-        if (targetUser.id === (req.user as any).id) {
-            return forbidden(res, "You cannot delete your own account here", "SELF_DELETE");
-        }
+        // SECURITY [SEC-002]: never yourself, admins only by staff holding all their permissions
+        const denied = await accountActionDenial(req.user, targetUser, "delete");
+        if (denied) return sendDenial(res, denied);
 
         // Handle dependencies to prevent Foreign Key violations
         await db.transaction(async (tx) => {
@@ -582,7 +594,7 @@ const bulkPostsSchema = z.object({
     action: z.literal("delete").optional().default("delete"),
     reason: text(500).optional(),
 });
-const performer = (req: any) => ({ id: req.user.id as number, role: req.user.role as string });
+const performer = (req: any) => ({ id: req.user.id as number, role: req.user.role as string, adminGroupId: (req.user.adminGroupId ?? null) as number | null });
 
 // The bulk toolbar of the user list: account/shadow bans of the selected users ("users", like the list).
 router.post("/bulk/users", hasPermission("users"), async (req, res) => {
@@ -692,6 +704,9 @@ async function createBan(req: any, res: any, body: z.infer<typeof createBanSchem
         if (!target) return res.status(404).json({ error: "User not found" });
         if (target.id === caller.id) return forbidden(res, "You cannot ban yourself", "SELF_BAN");
         if (target.role === "owner") return forbidden(res, "Owners cannot be banned", "OWNER_PROTECTED");
+        // SECURITY [SEC-002]: admins only by staff holding all their permissions
+        const denied = await accountActionDenial(caller, target, "ban");
+        if (denied) return sendDenial(res, denied);
     }
 
     const now = new Date();
@@ -737,6 +752,16 @@ router.patch("/bans/:id/revoke", hasPermission("security"), async (req, res) => 
     try {
         const parsed = revokeSchema.safeParse(isPlainBody(req.body) ? req.body : {});
         if (!parsed.success) return sendValidationError(res, parsed.error);
+        const [ban] = await db.select().from(bans).where(eq(bans.id, Number(req.params.id)));
+        if (!ban) return res.status(404).json({ error: "Ban not found", code: "BAN_NOT_FOUND" });
+        // SECURITY [SEC-002]: the banned account's hierarchy applies, and owner bans are lifted by owners only.
+        if (ban.userId) {
+            const [target] = await db.select().from(users).where(eq(users.id, ban.userId));
+            const denied = target ? await accountActionDenial(req.user, target, "unban") : null;
+            if (denied) return sendDenial(res, denied);
+        }
+        const ownerBan = await ownerBanLiftDenial(req.user as any, [ban]);
+        if (ownerBan) return sendDenial(res, ownerBan);
         const now = new Date();
         const [updated] = await db.update(bans).set({
             isActive: 0,
@@ -780,8 +805,15 @@ router.post("/users/:id/unban", hasPermission("users"), async (req, res) => {
         const parsed = revokeSchema.safeParse(isPlainBody(req.body) ? req.body : {});
         if (!parsed.success) return sendValidationError(res, parsed.error);
         const userId = Number(req.params.id);
-        const [target] = await db.select({ id: users.id, username: users.username }).from(users).where(eq(users.id, userId));
+        const [target] = await db.select({ id: users.id, username: users.username, role: users.role, adminGroupId: users.adminGroupId })
+            .from(users).where(eq(users.id, userId));
         if (!target) return res.status(404).json({ error: "User not found" });
+        const liftable = and(eq(bans.userId, userId), eq(bans.banType, "account"), eq(bans.isActive, 1));
+        // SECURITY [SEC-002]: never your own bans, admins only by staff holding all their permissions,
+        // owner bans only by owners.
+        const denied = (await accountActionDenial(req.user, target, "unban"))
+            ?? (await ownerBanLiftDenial(req.user as any, await db.select({ createdBy: bans.createdBy }).from(bans).where(liftable)));
+        if (denied) return sendDenial(res, denied);
         const now = new Date();
         const revoked = await db.update(bans).set({
             isActive: 0,
@@ -789,7 +821,7 @@ router.post("/users/:id/unban", hasPermission("users"), async (req, res) => {
             revokedAt: now,
             revokeReason: parsed.data.reason ?? null,
             updatedAt: now,
-        }).where(and(eq(bans.userId, userId), eq(bans.banType, "account"), eq(bans.isActive, 1))).returning({ id: bans.id });
+        }).where(liftable).returning({ id: bans.id });
 
         activityLogger.logFromRequest(req, {
             action: "user.unban",
