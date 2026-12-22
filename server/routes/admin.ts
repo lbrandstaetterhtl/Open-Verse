@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { users, posts, reports, comments, activityLogs, adminSettings } from "@shared/schema";
 import { adminUpdateUserSchema, adminUpdateReportSchema } from "@shared/schema";
-import { eq, desc, count, sql, and, or, inArray, like, getTableColumns } from "drizzle-orm";
+import { eq, desc, count, sql, and, or, inArray, like, gt, isNotNull, getTableColumns } from "drizzle-orm";
 import { activityLogger } from "../services/activity-logger";
 import rateLimit from "express-rate-limit";
 import { SettingsService, MASKED_SECRET, isOwnerOnlySetting, validateSettingValue, parseIpList } from "../services/settings";
@@ -20,6 +20,7 @@ import { checkGroupAssignment } from "./admin-groups";
 import { logger } from "../logger";
 import { maskIp, toAdminLogRow } from "../utils/redact";
 import { purgeAccountData } from "../db-maintenance/account-data";
+import { deviceIdFor } from "../middleware/ban-check";
 
 import { sendValidationError, sendInternalError, isZodError } from "../utils/http-errors";
 const router = Router();
@@ -716,9 +717,52 @@ router.post("/bans", hasPermission("security"), async (req, res) => {
     }
 });
 
+const plainIp = (ip: string | null | undefined) => (ip ?? "").replace(/^::ffff:/i, "").toLowerCase();
+/** How far back the activity log is searched for staff using an address that is about to be IP-banned. */
+const STAFF_ADDRESS_LOOKBACK_MS = 30 * 24 * 3600 * 1000;
+
+/**
+ * SEC-021: an IP ban hits every account behind that address. Refuse it when the address was used (activity log,
+ * last 30 days) by an owner or by staff the caller could not ban (SEC-002 hierarchy, the caller included).
+ */
+async function staffAddressDenial(caller: any, ip: string): Promise<AccountActionDenial | null> {
+    const since = new Date(Date.now() - STAFF_ADDRESS_LOOKBACK_MS);
+    const rows = await db.selectDistinct({ userId: activityLogs.userId }).from(activityLogs).where(and(
+        or(eq(activityLogs.ipAddress, ip), eq(activityLogs.ipAddress, `::ffff:${ip}`)),
+        gt(activityLogs.createdAt, since),
+        isNotNull(activityLogs.userId),
+    ));
+    const ids = rows.map((r: { userId: number | null }) => r.userId).filter((id: number | null): id is number => typeof id === "number");
+    if (ids.length === 0) return null;
+    const staff = await db.select({ id: users.id, role: users.role, adminGroupId: users.adminGroupId }).from(users)
+        .where(and(inArray(users.id, ids), inArray(users.role, ["admin", "owner"])));
+    for (const member of staff) {
+        if (member.role === "owner" && member.id !== caller.id) {
+            return { status: 403, body: { error: "This address was recently used by staff you cannot ban", code: "STAFF_ADDRESS_PROTECTED" } };
+        }
+        if (await accountActionDenial(caller, member, "ban")) {
+            return { status: 403, body: member.id === caller.id
+                ? { error: "You cannot ban your own address", code: "SELF_BAN" }
+                : { error: "This address was recently used by staff you cannot ban", code: "STAFF_ADDRESS_PROTECTED" } };
+        }
+    }
+    return null;
+}
+
 /** Creates a validated ban (POST /bans, POST /users/:id/ban) and answers the request. */
 async function createBan(req: any, res: any, body: z.infer<typeof createBanSchema>) {
     const caller = req.user as any;
+
+    // SECURITY [SEC-021]: IP and device bans must not lock out the caller, owners or higher-ranked staff
+    if (body.ban_type === "ip" && body.ip_address) {
+        const ip = plainIp(body.ip_address);
+        if (ip === plainIp(req.ip)) return forbidden(res, "You cannot ban your own address", "SELF_BAN");
+        const denied = await staffAddressDenial(caller, ip);
+        if (denied) return sendDenial(res, denied);
+    }
+    if (body.ban_type === "hardware" && body.device_fingerprint && body.device_fingerprint === deviceIdFor(req)) {
+        return forbidden(res, "You cannot ban your own device", "SELF_BAN");
+    }
 
     let target: any = null;
     if (body.user_id) {
