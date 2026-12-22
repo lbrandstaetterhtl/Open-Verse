@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { getPostExtras, DELETED_AUTHOR } from "../utils/post-extras";
 import { toPublicUser, toSelfUser } from "../utils/public-user";
 import { validateIdParams } from "../utils/params";
-import { hiddenCommunityIds, shadowCountScope } from "../utils/community-access";
+import { filterVisibleComments, filterVisiblePosts, hidesPrivateAccount, shadowCountScope } from "../utils/community-access";
 import { sendInternalError } from "../utils/http-errors";
 import type { User } from "@shared/schema";
 
@@ -43,9 +43,10 @@ const isViewerShadowBanned = (req: Request) => (req as any).isShadowBanned === t
 
 /**
  * "Private account: only members can see your content" — posts, comments and likes of a private
- * profile are shown to logged-in members (and the owner), not to anonymous visitors.
+ * profile are shown to logged-in members (and the owner), not to anonymous visitors. The rule itself lives in
+ * utils/community-access.ts and applies to every read path (SEC-011).
  */
-const canSeeContentOf = (req: Request, user: User) => !user.isPrivate || !!viewerOf(req);
+const canSeeContentOf = (req: Request, user: User) => !hidesPrivateAccount(viewerOf(req), user);
 
 /** Like the feed: a shadow-banned user's content is hidden from everyone but themselves (and other shadow-banned users). */
 const hidesShadowBanned = (req: Request, authorId: number, authorShadowBanned: unknown) =>
@@ -152,11 +153,10 @@ router.get("/following", isAuthenticated, async (req, res) => {
     }
 });
 
-/** The posts of `user` that the current viewer may see (shadow ban, private communities). */
+/** The posts of `user` that the current viewer may see (shadow ban, private account, private communities). */
 async function visiblePostsOf(req: Request, user: User) {
     if (hidesShadowBanned(req, user.id, user.isShadowBanned)) return [];
-    const [posts, hidden] = await Promise.all([storage.getPostsByUser(user.id), hiddenCommunityIds(viewerOf(req))]);
-    return posts.filter((p) => !p.communityId || !hidden.has(p.communityId));
+    return filterVisiblePosts(req, await storage.getPostsByUser(user.id));
 }
 
 router.get("/:username/posts", usersMountOnly, async (req, res) => {
@@ -215,20 +215,16 @@ router.get("/:username/comments", usersMountOnly, async (req, res) => {
             return fail(res, 403, "This account is private", "PRIVATE_PROFILE");
         }
         if (hidesShadowBanned(req, user.id, user.isShadowBanned)) return res.json([]);
-        const [comments, hidden] = await Promise.all([storage.getCommentsByUser(user.id), hiddenCommunityIds(viewerOf(req))]);
-
-        const enrichedComments = await Promise.all(
-            comments.map(async (comment) => {
-                const post = await storage.getPost(comment.postId);
-                if (post?.communityId && hidden.has(post.communityId)) return null;
-                return {
-                    ...comment,
-                    post: post ? { id: post.id, title: post.title } : null,
-                };
-            }),
+        // Only comments on posts the viewer may read (private community, hidden post author) are listed.
+        const comments = await filterVisibleComments(req, await storage.getCommentsByUser(user.id));
+        const posts = new Map(
+            (await storage.getContentStore().getPostsByIds(Array.from(new Set(comments.map((c) => c.postId))))).map((p) => [p.id, p]),
         );
 
-        res.json(enrichedComments.filter(Boolean));
+        res.json(comments.map((comment) => {
+            const post = posts.get(comment.postId);
+            return { ...comment, post: post ? { id: post.id, title: post.title } : null };
+        }));
     } catch (error) {
         console.error("Error fetching user comments:", error);
         fail(res, 500, "Failed to fetch user comments");
@@ -237,14 +233,11 @@ router.get("/:username/comments", usersMountOnly, async (req, res) => {
 
 /** Adds author, reactions, saved state and comment count to posts written by various users. */
 async function enrichPosts(req: Request, posts: Awaited<ReturnType<typeof storage.getLikedPostsByUser>>, currentUserId?: number) {
+    // Same rule as every other read path: private communities, shadow-banned and private authors
+    posts = await filterVisiblePosts(req, posts);
     const authorIds = [...new Set(posts.map(p => p.authorId))];
-    const [authors, hidden] = await Promise.all([storage.getUsersByIds(authorIds), hiddenCommunityIds(viewerOf(req))]);
+    const authors = await storage.getUsersByIds(authorIds);
     const authorsMap = new Map(authors.map(u => [u.id, u]));
-    posts = posts.filter((p) => {
-        if (p.communityId && hidden.has(p.communityId)) return false;
-        const author = authorsMap.get(p.authorId);
-        return !author || !hidesShadowBanned(req, author.id, author.isShadowBanned);
-    });
     const postIds = posts.map(p => p.id);
     const scope = shadowCountScope(req);
     const batchReactions = await storage.getContentStore().getBatchPostReactions(postIds, scope);
