@@ -259,5 +259,6 @@
   "too_many_attempts_please_try_again_later": "Too many attempts, please try again later",
   "too_many_uploads_please_wait_a_few_minutes": "Too many uploads, please wait a few minutes",
   "file_too_large_max_5_mb": "File too large (max. 5 MB)",
-  "you_cannot_delete_this_content": "You cannot delete this content"
+  "you_cannot_delete_this_content": "You cannot delete this content",
+  "you_cannot_remove_this_comment": "You cannot remove this comment"
 }

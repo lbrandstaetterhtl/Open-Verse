@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { storage } from "../storage";
 import { notificationService } from "./notification-service";
 import { logger } from "../logger";
+import { accountActionDenial } from "../utils/permissions";
 
 // Ticket references without 0/O/1/I/L (easy to read out and type)
 const TICKET_REF_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -304,17 +305,28 @@ export const TicketService = {
 
   /**
    * Whether `user` may edit/delete comment `commentId` of ticket `ticketId`: the comment must belong to that
-   * ticket and not be a system entry; the author may change it, as may the owner or an admin with the
-   * "tickets" permission (`isStaff`). Internal comments are only visible to — and changeable by — owners.
-   * Returns "not_found" | "forbidden" | "ok".
+   * ticket and not be a system entry. Internal comments are only visible to — and changeable by — owners.
+   * SEC-014: only the author edits a comment (nobody puts words in someone else's mouth). Ticket staff
+   * (`isStaff`, the "tickets" permission) may remove other people's comments only under the account hierarchy of
+   * SEC-002: owners' comments only by owners, an admin's comments only by staff holding all of that admin's permissions.
+   * Returns "not_found" | "not_author" | "protected" | "ok" | "moderation" (staff removing someone else's comment).
    */
-  async checkCommentAccess(ticketId: number, commentId: number, user: { id: number; role: string }, isStaff: boolean) {
+  async checkCommentAccess(
+    ticketId: number,
+    commentId: number,
+    user: { id: number; role: string; adminGroupId?: number | null },
+    isStaff: boolean,
+    action: "edit" | "delete",
+  ) {
     const supportStore = await storage.getSupportStore();
     const comment = await supportStore.getComment(commentId);
     if (!comment || comment.ticketId !== ticketId || comment.isSystem) return "not_found" as const;
     if (comment.isInternal && user.role !== "owner") return "not_found" as const;
-    if (comment.authorId === user.id || isStaff) return "ok" as const;
-    return "forbidden" as const;
+    if (comment.authorId === user.id) return "ok" as const;
+    if (action === "edit" || !isStaff) return "not_author" as const;
+    const author = await storage.getUser(comment.authorId);
+    if (author && (await accountActionDenial(user, author, "edit"))) return "protected" as const;
+    return "moderation" as const;
   },
 
   /** EDIT COMMENT (access checked with checkCommentAccess) */

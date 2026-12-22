@@ -249,15 +249,19 @@ router.post("/:id/comments", isAuthenticated, async (req, res) => {
   }
 });
 
-/** Ticket visible + comment belongs to it + caller is its author or ticket staff; sends the error otherwise. */
-async function authorizeComment(req: any, res: any): Promise<boolean> {
+/**
+ * Ticket visible + comment belongs to it + the caller may edit (author only) or delete (author, or ticket staff
+ * under the account hierarchy) it; sends the error and returns null otherwise.
+ */
+async function authorizeComment(req: any, res: any, action: "edit" | "delete"): Promise<"ok" | "moderation" | null> {
   const user = req.user as any;
   const existing = await loadTicket(req);
-  if (!existing) { notFound(res); return false; }
-  const access = await TicketService.checkCommentAccess(Number(req.params.id), Number(req.params.cId), user, await isTicketStaff(user));
-  if (access === "not_found") { res.status(404).json({ error: "Comment not found" }); return false; }
-  if (access === "forbidden") { res.status(403).json({ error: "You can only change your own comments", code: "NOT_COMMENT_AUTHOR" }); return false; }
-  return true;
+  if (!existing) { notFound(res); return null; }
+  const access = await TicketService.checkCommentAccess(Number(req.params.id), Number(req.params.cId), user, await isTicketStaff(user), action);
+  if (access === "not_found") { res.status(404).json({ error: "Comment not found" }); return null; }
+  if (access === "not_author") { res.status(403).json({ error: "You can only change your own comments", code: "NOT_COMMENT_AUTHOR" }); return null; }
+  if (access === "protected") { res.status(403).json({ error: "You cannot remove this comment", code: "COMMENT_PROTECTED" }); return null; }
+  return access;
 }
 
 // PATCH /api/tickets/:id/comments/:cId
@@ -265,7 +269,7 @@ router.patch("/:id/comments/:cId", isAuthenticated, async (req, res) => {
   try {
     const parsed = editCommentSchema.safeParse(req.body);
     if (!parsed.success) return sendValidationError(res, parsed.error);
-    if (!(await authorizeComment(req, res))) return;
+    if (!(await authorizeComment(req, res, "edit"))) return;
 
     const success = await TicketService.editComment(Number(req.params.id), Number(req.params.cId), parsed.data.content);
     if (success) {
@@ -281,10 +285,23 @@ router.patch("/:id/comments/:cId", isAuthenticated, async (req, res) => {
 // DELETE /api/tickets/:id/comments/:cId
 router.delete("/:id/comments/:cId", isAuthenticated, async (req, res) => {
   try {
-    if (!(await authorizeComment(req, res))) return;
+    const access = await authorizeComment(req, res, "delete");
+    if (!access) return;
 
     const success = await TicketService.deleteComment(Number(req.params.id), Number(req.params.cId));
     if (success) {
+      // Staff removing someone else's comment is moderation: on record (ids only, never the text)
+      if (access === "moderation") {
+        activityLogger.logFromRequest(req, {
+          action: 'ticket.comment_remove',
+          category: 'support',
+          description: `Kommentar ${req.params.cId} in Ticket ${req.params.id} durch Staff entfernt`,
+          targetType: 'Ticket',
+          targetId: String(req.params.id),
+          severity: 'warning',
+          metadata: { commentId: Number(req.params.cId) },
+        }).catch(err => console.error('[Monitor] ticket.comment_remove failed:', err));
+      }
       res.status(204).end();
     } else {
       res.status(404).json({ error: "Comment not found" });

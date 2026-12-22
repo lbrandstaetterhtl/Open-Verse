@@ -259,5 +259,6 @@
   "too_many_attempts_please_try_again_later": "尝试次数过多，请稍后再试",
   "too_many_uploads_please_wait_a_few_minutes": "上传次数过多，请等待几分钟",
   "file_too_large_max_5_mb": "文件过大（最大 5 MB）",
-  "you_cannot_delete_this_content": "你不能删除此内容"
+  "you_cannot_delete_this_content": "你不能删除此内容",
+  "you_cannot_remove_this_comment": "你不能移除此评论"
 }

@@ -259,5 +259,6 @@
   "too_many_attempts_please_try_again_later": "Trop de tentatives, réessaie plus tard",
   "too_many_uploads_please_wait_a_few_minutes": "Trop d’envois, attends quelques minutes",
   "file_too_large_max_5_mb": "Fichier trop volumineux (max. 5 MB)",
-  "you_cannot_delete_this_content": "Tu ne peux pas supprimer ce contenu"
+  "you_cannot_delete_this_content": "Tu ne peux pas supprimer ce contenu",
+  "you_cannot_remove_this_comment": "Tu ne peux pas supprimer ce commentaire"
 }
