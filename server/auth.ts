@@ -58,6 +58,16 @@ const passwordFailures = new FailureCounter(5, 60 * 60 * 1000);
 // 5 attempts per account and hour to change the email to one that is already registered: the answer says
 // that it is taken, so it must not become a way to test many addresses.
 const emailConflicts = new FailureCounter(5, 60 * 60 * 1000);
+/**
+ * Registration answers "Email already registered" (SEC-037). It cannot look like a success: registration logs
+ * the new account in at once, and hiding it would need a confirm-by-email registration flow. So the answer is
+ * capped instead: an address that got it twice in an hour cannot register at all for the rest of the hour
+ * (also not with a free email, so the block reveals nothing), and after 100 such answers site-wide in an hour
+ * registration pauses for everyone (logged) - this bounds enumeration from many addresses.
+ */
+const emailTakenPerIp = new FailureCounter(2, 60 * 60 * 1000);
+const emailTakenGlobal = new FailureCounter(100, 60 * 60 * 1000);
+const EMAIL_TAKEN_ALL = "all";
 
 /** What logs keep instead of a login name that matches no account (it is often a password typed into the wrong field). */
 const UNKNOWN_ACCOUNT = "[unknown account]";
@@ -346,6 +356,24 @@ export function registerAuthRoutes(app: Express) {
         return res.status(403).json({ error: "Registration is currently disabled", code: "REGISTRATION_DISABLED" });
       }
 
+      const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+      if (emailTakenPerIp.isLocked(clientIp) || emailTakenGlobal.isLocked(EMAIL_TAKEN_ALL)) {
+        return res.status(429).send("Too many registration attempts, please try again later");
+      }
+      const emailTaken = () => {
+        emailTakenPerIp.fail(clientIp);
+        emailTakenGlobal.fail(EMAIL_TAKEN_ALL);
+        if (emailTakenGlobal.isLocked(EMAIL_TAKEN_ALL)) {
+          logger.securityEvent({
+            type: "REGISTRATION_PAUSED",
+            ip: clientIp,
+            severity: "high",
+            details: { reason: "too many registrations with taken email addresses (enumeration)" },
+          });
+        }
+        return res.status(400).send("Email already registered");
+      };
+
       const parsed = insertUserSchema.safeParse(req.body);
       if (!parsed.success) return sendValidationError(res, parsed.error);
       const data = parsed.data;
@@ -356,9 +384,7 @@ export function registerAuthRoutes(app: Express) {
       }
 
       const existingEmail = await storage.getUserByEmail(data.email);
-      if (existingEmail) {
-        return res.status(400).send("Email already registered");
-      }
+      if (existingEmail) return emailTaken();
 
       let user;
       try {
@@ -371,7 +397,7 @@ export function registerAuthRoutes(app: Express) {
         // Two requests for the same name at the same time: the unique constraint decides
         const field = uniqueViolationField(err);
         if (field === "username") return res.status(400).send("Username already exists");
-        if (field === "email") return res.status(400).send("Email already registered");
+        if (field === "email") return emailTaken();
         throw err;
       }
 
