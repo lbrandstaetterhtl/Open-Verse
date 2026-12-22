@@ -10,6 +10,7 @@ import { sendValidationError, sendInternalError } from "../utils/http-errors";
 import { parseId, validateIdParams } from "../utils/params";
 import { canViewPost } from "../utils/community-access";
 import { userHasPermission } from "../utils/permissions";
+import { checkStaffDelete, staffDeleteContent, reportTarget } from "../services/content-moderation";
 
 const router = Router();
 validateIdParams(router, ["id"]);
@@ -112,18 +113,18 @@ router.patch("/:id", hasPermission("reports"), async (req, res) => {
         }
 
         if (status === "resolved") {
+            // SECURITY [SEC-013]: resolving deletes the reported content, so the same rule as deleting it directly
+            // applies (moderation permission + account hierarchy). A refused deletion leaves the report open.
+            const target = reportTarget(report);
+            if (target && (await checkStaffDelete(req.user, target)) === "forbidden") {
+                return res.status(403).json({ error: "You cannot delete this content", code: "CONTENT_PROTECTED" });
+            }
             try {
                 const resolutionTime = Math.floor((Date.now() - new Date(report.createdAt).getTime()) / 1000);
                 const updatedReport = await storage.updateReportStatus(reportId, status, (req.user as any).id, resolutionTime);
 
                 try {
-                    if (report.discussionId) {
-                        await storage.deletePost(report.discussionId);
-                    } else if (report.postId) {
-                        await storage.deletePost(report.postId);
-                    } else if (report.commentId) {
-                        await storage.deleteComment(report.commentId);
-                    }
+                    if (target) await staffDeleteContent(req.user, target);
                 } catch (deleteError) {
                     console.error("[Report] Error during content deletion:", deleteError);
                 }

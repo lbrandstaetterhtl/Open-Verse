@@ -4,6 +4,7 @@ import { and, eq, gt, inArray, isNotNull, lte, or } from "drizzle-orm";
 import { activityLogger } from "./activity-logger";
 import { logger } from "../logger";
 import { accountActionDenial, banLiftDenial, type AccountActionDenial } from "../utils/permissions";
+import { staffDeleteContent } from "./content-moderation";
 
 export interface BulkResult {
   success: number;
@@ -188,27 +189,19 @@ class BulkActionService {
     return results;
   }
 
-  /** Permanently deletes posts. There is no "hidden" state for posts, so no "hide" action is offered. */
+  /**
+   * Permanently deletes posts. There is no "hidden" state for posts, so no "hide" action is offered.
+   * SEC-013: through staffDeleteContent, i.e. the same rule as every other deletion path (moderation permission,
+   * owners' posts only by owners, an admin's posts only by staff holding all of that admin's permissions).
+   */
   async bulkDeletePosts(params: { postIds: number[]; performedBy: Performer; reason?: string }): Promise<BulkResult> {
     const results: BulkResult = { success: 0, failed: 0, errors: [] };
-    const found: Array<{ id: number; authorId: number }> = params.postIds.length
-      ? await db.select({ id: posts.id, authorId: posts.authorId }).from(posts).where(inArray(posts.id, params.postIds))
-      : [];
-    const authorIds: number[] = Array.from(new Set(found.map((p) => p.authorId)));
-    const ownerRows: Array<{ id: number }> = authorIds.length
-      ? await db.select({ id: users.id }).from(users).where(and(inArray(users.id, authorIds), eq(users.role, "owner")))
-      : [];
-    const owners = new Set(ownerRows.map((u) => u.id));
-    const byId = new Map(found.map((p) => [p.id, p]));
 
     for (const postId of params.postIds) {
-      const post = byId.get(postId);
-      if (!post) { results.failed++; results.errors.push(`Post ${postId}: not found`); continue; }
-      if (owners.has(post.authorId) && params.performedBy.role !== "owner") {
-        results.failed++; results.errors.push(`Post ${postId}: posts of owners cannot be deleted`); continue;
-      }
       try {
-        await db.delete(posts).where(eq(posts.id, postId));
+        const outcome = await staffDeleteContent(params.performedBy, { kind: "post", id: postId });
+        if (outcome === "not_found") { results.failed++; results.errors.push(`Post ${postId}: not found`); continue; }
+        if (outcome === "forbidden") { results.failed++; results.errors.push(`Post ${postId}: you may not delete this post`); continue; }
         results.success++;
       } catch (error) {
         logger.error("security", "bulk post delete failed for one post", error, { postId });
