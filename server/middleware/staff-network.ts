@@ -5,6 +5,7 @@ import { adminSettings } from "@shared/schema";
 import { logger } from "../logger";
 import { isStaffUser } from "./auth";
 import { isStaffAssetPath, sendStaticNotFound } from "../staff-assets";
+import { parseIpList } from "../services/settings";
 
 /**
  * Admin IP allowlist (setting security.admin_ip_allowlist, comma/space separated; empty = off).
@@ -23,7 +24,8 @@ async function readAllowlist(): Promise<string[]> {
   const [row] = await db.select({ value: adminSettings.value }).from(adminSettings)
     .where(and(eq(adminSettings.category, "security"), eq(adminSettings.key, "admin_ip_allowlist")))
     .limit(1);
-  return String(row?.value ?? "").split(/[\s,]+/).map(normalize).filter(Boolean);
+  // Same parsing as the validation of the setting (SEC-005), compared case-insensitively (IPv6)
+  return parseIpList(row?.value).map(normalize);
 }
 
 /** Whether staff may act from `ip`. False when the allowlist cannot be read. */
