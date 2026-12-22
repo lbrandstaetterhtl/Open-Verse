@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { randomBytes, randomInt } from "node:crypto";
 import multer, { type Multer } from "multer";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import path from "node:path";
@@ -162,10 +163,13 @@ async function sanitizeImageNow(filepath: string, ext: string): Promise<void> {
 }
 
 // Ensure absolute uploads path
-const UPLOADS_DEST = path.join(process.cwd(), "uploads");
+export const UPLOADS_DEST = path.join(process.cwd(), "uploads");
 if (!fs.existsSync(UPLOADS_DEST)) {
     fs.mkdirSync(UPLOADS_DEST, { recursive: true });
 }
+
+// SEC-009: upload file names come from the CSPRNG (128 bit), not from the clock and a predictable generator.
+const randomName = () => randomBytes(16).toString("hex");
 
 export const POST_MEDIA_TYPES = ["image/jpeg", "image/png", "image/gif", "video/mp4", "video/webm"];
 export const POST_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
@@ -301,8 +305,6 @@ export const postUpload = createUpload({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
-            const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1E9)}`;
-
             // SEC-001 FIX: Force extension based on MIME type
             let ext = '.bin';
             if (file.mimetype === 'image/jpeg') ext = '.jpg';
@@ -317,7 +319,7 @@ export const postUpload = createUpload({
                 return cb(err, "");
             }
 
-            cb(null, `${uniqueSuffix}${ext}`);
+            cb(null, `${randomName()}${ext}`);
         }
     }),
     fileFilter: (req, file, cb) => {
@@ -343,7 +345,9 @@ export const themeBackgroundUpload = createUpload({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
-            const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1E9)}`;
+            // Digits only: routes/themes.ts inserts the owner (theme-bg-u<id>-…) and checks this format. 12 random
+            // digits (~40 bit) from the CSPRNG; the file is only served to its owner anyway (server/uploads-serving.ts).
+            const uniqueSuffix = `${Date.now()}-${randomInt(100_000_000_000, 1_000_000_000_000)}`;
 
             let ext = '.bin';
             if (file.mimetype === 'image/jpeg') ext = '.jpg';
@@ -383,8 +387,6 @@ export const profileUpload = createUpload({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
-            const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1E9)}`;
-
             let ext = '.bin';
             if (file.mimetype === 'image/jpeg') ext = '.jpg';
             else if (file.mimetype === 'image/png') ext = '.png';
@@ -396,7 +398,11 @@ export const profileUpload = createUpload({
                 return cb(err, "");
             }
 
-            cb(null, `profile-${uniqueSuffix}${ext}`);
+            // SEC-009/SEC-030: the owner is part of the name (profile-u<id>-<random>), so an upload that is not
+            // saved to the profile yet is shown to its owner only, and PATCH /api/profile accepts own files only.
+            const userId = (req.user as { id?: number } | undefined)?.id;
+            if (!userId) return cb(new Error("Profile image upload without a logged-in user"), "");
+            cb(null, `profile-u${userId}-${randomName()}${ext}`);
         }
     }),
     fileFilter: (req, file, cb) => {

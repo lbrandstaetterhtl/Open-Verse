@@ -1037,7 +1037,7 @@ describe("content: media uploads", () => {
       const res = await upload("fname", { data: PNG_1X1, type: "image/png", name });
       await expectStatus(res, 201);
       const post = await res.json();
-      assert.match(post.mediaUrl, /^\d+-\d+\.png$/, `${name} -> ${post.mediaUrl}`);
+      assert.match(post.mediaUrl, /^[0-9a-f]{32}\.png$/, `${name} -> ${post.mediaUrl}`);
     }
   });
 

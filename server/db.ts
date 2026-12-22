@@ -389,6 +389,11 @@ if (useSqlite) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_mod_perf_snapshot_unique ON moderator_performance_snapshots(moderator_id, snapshot_date, period);
     CREATE INDEX IF NOT EXISTS idx_messages_receiver ON messages(receiver_id);
+    -- SEC-009: lookups of /uploads/<name> (see migrations/0006_upload_lookup_indexes.sql)
+    CREATE INDEX IF NOT EXISTS posts_media_url_idx ON posts(media_url) WHERE media_url IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS users_avatar_url_idx ON users(avatar_url) WHERE avatar_url IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS users_cover_url_idx ON users(cover_url) WHERE cover_url IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS users_profile_picture_url_idx ON users(profile_picture_url) WHERE profile_picture_url IS NOT NULL;
     
     -- PHASE 2: NEW ACTIVITY_LOGS
     CREATE TABLE IF NOT EXISTS activity_logs (

@@ -701,8 +701,9 @@ describe("deleted accounts", () => {
 });
 
 describe("profile images", () => {
-  const meta = async (url: string) => {
-    const res = await new Client().get(url);
+  // An upload that is not saved to the profile yet is served to its owner only (SEC-009)
+  const meta = async (url: string, owner: Client) => {
+    const res = await owner.get(url);
     assert.equal(res.status, 200, `${url} should be served`);
     return sharp(Buffer.from(await res.arrayBuffer())).metadata();
   };
@@ -713,7 +714,7 @@ describe("profile images", () => {
     await expectStatus(res, 200);
     const { url } = await res.json();
     assert.match(url, /^\/uploads\/profile-[\w-]+\.webp$/);
-    const m = await meta(url);
+    const m = await meta(url, u.client);
     assert.equal(m.format, "webp");
     assert.deepEqual([m.width, m.height], [512, 512], "avatar is cropped to 512x512");
     const me = await (await u.client.get("/api/user")).json();
@@ -724,7 +725,7 @@ describe("profile images", () => {
     const u = await newUser("pfcov");
     const res = await uploadProfileImage(u.client, "cover", await makeImage("jpeg", 3000, 1000), "image/jpeg", "cover.jpg");
     await expectStatus(res, 200);
-    const m = await meta((await res.json()).url);
+    const m = await meta((await res.json()).url, u.client);
     assert.equal(m.format, "webp");
     assert.deepEqual([m.width, m.height], [1800, 600]);
   });
@@ -733,7 +734,7 @@ describe("profile images", () => {
     const u = await newUser("pfwebp");
     const res = await uploadProfileImage(u.client, "cover", await makeImage("webp", 800, 300), "image/webp", "c.webp");
     await expectStatus(res, 200);
-    const m = await meta((await res.json()).url);
+    const m = await meta((await res.json()).url, u.client);
     assert.deepEqual([m.width, m.height], [800, 300]);
   });
 
@@ -746,7 +747,7 @@ describe("profile images", () => {
     assert.ok((await sharp(withExif).metadata()).exif, "fixture has EXIF");
     const res = await uploadProfileImage(u.client, "avatar", withExif, "image/jpeg", "gps.jpg");
     await expectStatus(res, 200);
-    const stored = await new Client().get((await res.json()).url);
+    const stored = await u.client.get((await res.json()).url);
     const bytes = Buffer.from(await stored.arrayBuffer());
     assert.equal((await sharp(bytes).metadata()).exif, undefined);
     assert.ok(!bytes.includes("secret-location-marker"));

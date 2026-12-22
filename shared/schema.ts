@@ -35,6 +35,10 @@ export const users = pgTable("users", {
   // `drizzle-kit push` keeps them)
   usernameLowerUnique: uniqueIndex("users_username_lower_unique").on(sql`lower(${table.username})`),
   emailLowerUnique: uniqueIndex("users_email_lower_unique").on(sql`lower(${table.email})`),
+  // Lookups of /uploads/<name> (migrations/0006_upload_lookup_indexes.sql)
+  avatarUrlIdx: index("users_avatar_url_idx").on(table.avatarUrl).where(sql`${table.avatarUrl} IS NOT NULL`),
+  coverUrlIdx: index("users_cover_url_idx").on(table.coverUrl).where(sql`${table.coverUrl} IS NOT NULL`),
+  profilePictureUrlIdx: index("users_profile_picture_url_idx").on(table.profilePictureUrl).where(sql`${table.profilePictureUrl} IS NOT NULL`),
 }));
 
 export const sessions = pgTable("session", {
@@ -73,6 +77,8 @@ export const posts = pgTable("posts", {
   authorCreatedIdx: index("posts_author_created_idx").on(table.authorId, table.createdAt),
   communityCreatedIdx: index("posts_community_created_idx").on(table.communityId, table.createdAt),
   createdIdx: index("posts_created_idx").on(table.createdAt),
+  // Lookups of /uploads/<name> (migrations/0006_upload_lookup_indexes.sql)
+  mediaUrlIdx: index("posts_media_url_idx").on(table.mediaUrl).where(sql`${table.mediaUrl} IS NOT NULL`),
 }));
 
 export const comments = pgTable("comments", {
@@ -101,6 +107,11 @@ export const reports = pgTable("reports", {
   resolvedBy: integer("resolved_by"),
   resolvedAt: timestamp("resolved_at"),
   resolutionTimeSeconds: integer("resolution_time_seconds"),
+  // Decision of the community's moderators (SEC-015, migrations/0007_social_report_community_status.sql); the
+  // platform status above stays with the staff.
+  communityStatus: text("community_status"),
+  communityHandledBy: integer("community_handled_by"),
+  communityHandledAt: timestamp("community_handled_at"),
 }, (table) => ({
   // Hot-lookup indexes (migrations/0004_hot_indexes.sql)
   reporterIdx: index("reports_reporter_idx").on(table.reporterId),

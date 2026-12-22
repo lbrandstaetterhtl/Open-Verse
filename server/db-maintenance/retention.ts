@@ -1,11 +1,13 @@
 // Data retention: a daily job deletes activity logs and anomaly events older than the retention period
 // (admin setting security.data_retention_days, default 90, 0 = keep forever) and expired sessions and
-// email verification tokens. Deletes in batches, so a large backlog never holds long locks or runs into the
-// statement timeout; a run stops after MAX_BATCHES per table and continues on the next day.
+// email verification tokens, and cleans up upload files nothing refers to any more (db-maintenance/upload-files.ts).
+// Deletes in batches, so a large backlog never holds long locks or runs into the statement timeout; a run stops
+// after MAX_BATCHES per table and continues on the next day.
 import { sql } from "drizzle-orm";
 import { db, getSqlite } from "../db";
 import { logger } from "../logger";
 import { SettingsService } from "../services/settings";
+import { sweepOrphanUploads } from "./upload-files";
 
 export const RETENTION_SETTING = { category: "security", key: "data_retention_days", defaultDays: 90 } as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -19,6 +21,9 @@ export interface RetentionSummary {
   anomalyEvents: number;
   sessions: number;
   verificationTokens: number;
+  /** SEC-009: orphaned upload files moved to uploads/.quarantine/ and quarantined files deleted */
+  uploadsQuarantined?: number;
+  uploadsDeleted?: number;
 }
 
 export async function getRetentionDays(): Promise<number> {
@@ -99,6 +104,11 @@ export async function runDataRetention(now = new Date()): Promise<RetentionSumma
   if (removed > 0) {
     logger.info("db", `Data retention (${days > 0 ? `${days} days` : "logs kept forever"}): removed ${summary.activityLogs} activity log(s), ${summary.anomalyEvents} anomaly event(s), ${summary.sessions} expired session(s), ${summary.verificationTokens} expired verification token(s)`, { ...summary });
   }
+  // SEC-009: files of deleted posts, replaced profile images and deleted accounts (independent of the log
+  // retention setting: such files must not be kept at all)
+  const uploads = await sweepOrphanUploads(now);
+  summary.uploadsQuarantined = uploads.quarantined;
+  summary.uploadsDeleted = uploads.deleted;
   return summary;
 }
 
