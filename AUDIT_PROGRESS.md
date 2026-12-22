@@ -9,7 +9,7 @@ Branch: `claude/loving-mccarthy-2qremi` (neu von `main` nach dem Merge von PR 20
 | Phase | Stand |
 |---|---|
 | 0 – Ausgangslage | fertig |
-| 1 – Security-Audit | offen |
+| 1 – Security-Audit | in Arbeit (6 Bereiche parallel, Ergebnisse in docs/audit/phase1/) |
 | 2 – Lücken fixen | offen |
 | 3 – Code kürzen und neu schreiben | offen |
 | 4 – Struktur und Stil | offen |
