@@ -145,6 +145,19 @@ export async function accountActionDenial(
     return null;
 }
 
+/**
+ * SEC-021: whether an IP or device ban applies to the signed-in account `user`. Such a ban hits everyone behind
+ * the address/device, so it binds only accounts its creator could have banned directly: never owners, staff only
+ * when the creator passes the SEC-002 hierarchy (bans without a human creator never bind staff).
+ */
+export async function ipOrDeviceBanBinds(ban: { createdBy: number | null }, user: { id: number; role: string; adminGroupId?: number | null }): Promise<boolean> {
+    if (user.role === "owner") return false;
+    if (user.role !== "admin") return true;
+    const creator = ban.createdBy ? await storage.getUser(ban.createdBy) : undefined;
+    if (!creator) return false;
+    return (await accountActionDenial(creator, user, "ban")) === null;
+}
+
 /** Boolean form of accountActionDenial. */
 export async function canActOnAccount(actor: any, target: { id: number; role: string; adminGroupId?: number | null }, action: AccountAction = "edit"): Promise<boolean> {
     return (await accountActionDenial(actor, target, action)) === null;
