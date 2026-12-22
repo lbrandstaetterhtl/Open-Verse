@@ -267,5 +267,6 @@
   "videos_with_location_or_sensor_data_tracks_are_n": "不支持包含位置或传感器数据轨道的视频",
   "this_user_recently_declined_an_invitation": "该用户最近拒绝了邀请",
   "this_user_has_already_been_invited": "该用户已被邀请",
-  "no_open_invitation": "没有待处理的邀请"
+  "no_open_invitation": "没有待处理的邀请",
+  "you_cannot_handle_reports_about_your_own_content": "你不能处理关于自己内容的举报"
 }

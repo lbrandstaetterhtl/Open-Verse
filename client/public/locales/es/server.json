@@ -267,5 +267,6 @@
   "videos_with_location_or_sensor_data_tracks_are_n": "No se admiten vídeos con pistas de ubicación o de datos de sensores",
   "this_user_recently_declined_an_invitation": "Este usuario rechazó una invitación recientemente",
   "this_user_has_already_been_invited": "Este usuario ya ha sido invitado",
-  "no_open_invitation": "No hay ninguna invitación pendiente"
+  "no_open_invitation": "No hay ninguna invitación pendiente",
+  "you_cannot_handle_reports_about_your_own_content": "No puedes gestionar denuncias sobre tu propio contenido"
 }

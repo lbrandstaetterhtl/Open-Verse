@@ -267,5 +267,6 @@
   "videos_with_location_or_sensor_data_tracks_are_n": "I video con tracce di posizione o di dati dei sensori non sono supportati",
   "this_user_recently_declined_an_invitation": "Questo utente ha rifiutato di recente un invito",
   "this_user_has_already_been_invited": "Questo utente è già stato invitato",
-  "no_open_invitation": "Nessun invito in sospeso"
+  "no_open_invitation": "Nessun invito in sospeso",
+  "you_cannot_handle_reports_about_your_own_content": "Non puoi gestire le segnalazioni sui tuoi contenuti"
 }

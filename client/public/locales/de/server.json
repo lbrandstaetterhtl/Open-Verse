@@ -267,5 +267,6 @@
   "videos_with_location_or_sensor_data_tracks_are_n": "Videos mit Standort- oder Sensordatenspuren werden nicht unterstützt",
   "this_user_recently_declined_an_invitation": "Dieser Benutzer hat kürzlich eine Einladung abgelehnt",
   "this_user_has_already_been_invited": "Dieser Benutzer wurde bereits eingeladen",
-  "no_open_invitation": "Keine offene Einladung"
+  "no_open_invitation": "Keine offene Einladung",
+  "you_cannot_handle_reports_about_your_own_content": "Du kannst keine Meldungen zu deinen eigenen Inhalten bearbeiten"
 }

@@ -267,5 +267,6 @@
   "videos_with_location_or_sensor_data_tracks_are_n": "Videos with location or sensor data tracks are not supported",
   "this_user_recently_declined_an_invitation": "This user recently declined an invitation",
   "this_user_has_already_been_invited": "This user has already been invited",
-  "no_open_invitation": "No open invitation"
+  "no_open_invitation": "No open invitation",
+  "you_cannot_handle_reports_about_your_own_content": "You cannot handle reports about your own content"
 }
