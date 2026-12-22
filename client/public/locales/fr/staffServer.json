@@ -37,5 +37,6 @@
   "you_cannot_act_on_an_admin_who_holds_permissions": "Tu ne peux pas agir sur un admin qui a des droits que tu n'as pas",
   "only_owners_can_lift_a_ban_placed_by_an_owner": "Seuls les propriétaires peuvent lever un bannissement posé par un propriétaire",
   "only_owners_can_change_this_setting": "Seuls les propriétaires peuvent modifier ce paramètre",
-  "the_allowlist_must_contain_your_own_address": "La liste d'autorisation doit contenir ta propre adresse"
+  "the_allowlist_must_contain_your_own_address": "La liste d'autorisation doit contenir ta propre adresse",
+  "rules_with_sanctions_need_the_users_and_securit": "Les règles avec sanctions nécessitent les droits utilisateurs et sécurité"
 }

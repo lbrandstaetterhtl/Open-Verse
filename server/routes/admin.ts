@@ -14,7 +14,7 @@ import { hasPermission, isAdmin, isOwner } from "../middleware/auth";
 import { sanitizeUser } from "../storage";
 import { parsePagination } from "../utils/pagination";
 import { parseId, validateIdParams } from "../utils/params";
-import { userHasPermission, accountActionDenial, type AccountActionDenial } from "../utils/permissions";
+import { userHasPermission, accountActionDenial, holdsAll, type AccountActionDenial } from "../utils/permissions";
 import { dbId, text, isPlainBody, queryString } from "../utils/admin-input";
 import { checkGroupAssignment } from "./admin-groups";
 import { logger } from "../logger";
@@ -879,9 +879,20 @@ router.get("/auto-punishments", hasPermission("auto_punishment"), async (req, re
     }
 });
 
+/** Rule actions that sanction accounts, IPs or devices (everything except "warn"). */
+const SANCTION_ACTIONS = new Set(["freeze", "shadow_ban", "temp_ban", "permanent_ban", "ip_ban", "hardware_ban"]);
+/**
+ * SEC-001: a rule that sanctions automatically is a standing sanction order, so creating or changing one needs
+ * the permissions for the sanctions themselves ("users" and "security"), not only "auto_punishment".
+ */
+const mayManageSanctionRule = (user: Express.User | undefined) => holdsAll(user, ["users", "security"]);
+const sanctionRuleForbidden = (res: any) =>
+    res.status(403).json({ error: "Rules with sanctions need the users and security permissions", code: "SANCTION_RULE_FORBIDDEN" });
+
 router.post("/auto-punishments/rules", hasPermission("auto_punishment"), async (req, res) => {
     try {
         const payload = insertAutoPunishmentRuleSchema.parse(req.body);
+        if (SANCTION_ACTIONS.has(payload.action) && !(await mayManageSanctionRule(req.user))) return sanctionRuleForbidden(res);
         const now = new Date();
         const newRule = await db.insert(autoPunishmentRules).values({
             ...payload,
@@ -902,6 +913,14 @@ router.patch("/auto-punishments/rules/:id", hasPermission("auto_punishment"), as
         const payload = insertAutoPunishmentRuleSchema.partial().parse(req.body);
         const fields = Object.fromEntries(Object.entries(payload).filter(([, v]) => v !== undefined));
         if (Object.keys(fields).length === 0) return res.status(400).json({ error: "No valid fields provided for update" });
+
+        const [existing] = await db.select({ action: autoPunishmentRules.action }).from(autoPunishmentRules).where(eq(autoPunishmentRules.id, id));
+        if (!existing) return res.status(404).json({ error: "Rule not found" });
+        // Editing (or re-activating) a sanction rule, or turning a rule into one, needs the sanction permissions
+        const action = payload.action ?? existing.action;
+        if ((SANCTION_ACTIONS.has(action) || SANCTION_ACTIONS.has(existing.action)) && !(await mayManageSanctionRule(req.user))) {
+            return sanctionRuleForbidden(res);
+        }
 
         const updated = await db.update(autoPunishmentRules)
             .set({ ...fields, updatedAt: new Date() })

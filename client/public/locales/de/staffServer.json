@@ -37,5 +37,6 @@
   "you_cannot_act_on_an_admin_who_holds_permissions": "Du kannst nicht gegen einen Admin vorgehen, der Rechte hat, die dir fehlen",
   "only_owners_can_lift_a_ban_placed_by_an_owner": "Nur Inhaber können eine Sperre aufheben, die ein Inhaber verhängt hat",
   "only_owners_can_change_this_setting": "Nur Inhaber können diese Einstellung ändern",
-  "the_allowlist_must_contain_your_own_address": "Die Freigabeliste muss deine eigene Adresse enthalten"
+  "the_allowlist_must_contain_your_own_address": "Die Freigabeliste muss deine eigene Adresse enthalten",
+  "rules_with_sanctions_need_the_users_and_securit": "Regeln mit Sanktionen erfordern die Rechte „Benutzer“ und „Sicherheit“"
 }

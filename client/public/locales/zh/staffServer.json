@@ -37,5 +37,6 @@
   "you_cannot_act_on_an_admin_who_holds_permissions": "你不能对拥有你所没有权限的管理员执行操作",
   "only_owners_can_lift_a_ban_placed_by_an_owner": "只有所有者可以解除由所有者设置的封禁",
   "only_owners_can_change_this_setting": "只有所有者可以更改此设置",
-  "the_allowlist_must_contain_your_own_address": "允许列表必须包含你自己的地址"
+  "the_allowlist_must_contain_your_own_address": "允许列表必须包含你自己的地址",
+  "rules_with_sanctions_need_the_users_and_securit": "含处罚的规则需要用户和安全权限"
 }
