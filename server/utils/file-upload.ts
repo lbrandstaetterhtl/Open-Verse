@@ -223,9 +223,65 @@ export interface GuardedUpload {
     any(): RequestHandler;
 }
 
-function withUploadBudget(upload: Multer): GuardedUpload {
-    const guard = (inner: RequestHandler): RequestHandler => (req, res, next) =>
-        uploadBudget(req, res, (err?: unknown) => (err ? next(err) : inner(req, res, next)));
+/**
+ * SEC-008: limits of one multipart route. Every route gets limits for the file AND for text fields (count, size,
+ * parts, header pairs); without them busboy reads any number of ~1 MB fields into memory.
+ */
+interface UploadPolicy {
+    maxFileBytes: number;
+    /** Text fields the route's form really has, with a little room. */
+    maxFields: number;
+    maxFieldBytes: number;
+    /** 413 message for a body that cannot fit (the client translates it, see en/server.json). */
+    tooLargeMessage: string;
+    /** Answer multer errors here (400/413 JSON) instead of passing them to the route's error handling. */
+    answerErrors?: boolean;
+}
+
+/** Room for boundaries and part headers on top of the file and the fields. */
+const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+
+function uploadLimits(policy: UploadPolicy) {
+    return {
+        fileSize: policy.maxFileBytes,
+        files: 1,
+        fields: policy.maxFields,
+        fieldSize: policy.maxFieldBytes,
+        parts: policy.maxFields + 1,
+        headerPairs: 50,
+    };
+}
+
+/** SEC-008: a body announced larger than file + fields + overhead is refused before it is read. */
+function bodyTooLarge(req: Request, policy: UploadPolicy): boolean {
+    const announced = Number(req.headers["content-length"]);
+    const max = policy.maxFileBytes + policy.maxFields * policy.maxFieldBytes + MULTIPART_OVERHEAD_BYTES;
+    return Number.isFinite(announced) && announced > max;
+}
+
+function removeReceivedFiles(req: Request) {
+    const files = [...(req.file ? [req.file] : []), ...(Array.isArray(req.files) ? req.files : [])];
+    for (const f of files) fs.promises.unlink(f.path).catch((err) => {
+        if (err?.code !== "ENOENT") console.error("[upload] could not remove a rejected upload:", err);
+    });
+}
+
+function createUpload(options: Omit<multer.Options, "limits">, policy: UploadPolicy): GuardedUpload {
+    const upload: Multer = multer({ ...options, limits: uploadLimits(policy) });
+    const guard = (inner: RequestHandler): RequestHandler => (req, res, next) => {
+        if (req.is("multipart/form-data") && bodyTooLarge(req, policy)) {
+            return res.status(413).json({ error: policy.tooLargeMessage, code: "FILE_TOO_LARGE" });
+        }
+        uploadBudget(req, res, () => inner(req, res, (err?: unknown) => {
+            if (!err || !policy.answerErrors) return next(err);
+            removeReceivedFiles(req);
+            if (err instanceof multer.MulterError) {
+                if (err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: policy.tooLargeMessage, code: "FILE_TOO_LARGE" });
+                return res.status(400).json({ error: "Invalid upload", code: err.code });
+            }
+            return res.status(400).json({ error: "Invalid upload", code: "INVALID_UPLOAD" });
+        }));
+    };
     return {
         single: (field) => guard(upload.single(field)),
         any: () => guard(upload.any()),
@@ -241,7 +297,7 @@ export class UploadTypeError extends Error {
 }
 
 // Dedicated multer config for posts
-export const postUpload = withUploadBudget(multer({
+export const postUpload = createUpload({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
@@ -273,12 +329,17 @@ export const postUpload = withUploadBudget(multer({
             cb(new UploadTypeError(file.mimetype));
         }
     },
-    // One file per post (CONTENT-20); text fields stay small (the post body itself is limited by its schema).
-    limits: { fileSize: POST_MEDIA_MAX_BYTES, files: 1, fields: 20, fieldSize: 256 * 1024 }
-}));
+}, {
+    // One file per post (CONTENT-20). Fields: title, content, category, communityId. A field holds at most
+    // POST_CONTENT_MAX (20 000) characters, i.e. up to 80 KB of UTF-8.
+    maxFileBytes: POST_MEDIA_MAX_BYTES,
+    maxFields: 8,
+    maxFieldBytes: 96 * 1024,
+    tooLargeMessage: "File too large (max. 50 MB)",
+});
 
 // Dedicated multer config for theme background images
-export const themeBackgroundUpload = withUploadBudget(multer({
+export const themeBackgroundUpload = createUpload({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
@@ -307,12 +368,18 @@ export const themeBackgroundUpload = withUploadBudget(multer({
             cb(null, false);
         }
     },
-    limits: { fileSize: 5 * 1024 * 1024 } // 5MB max for theme backgrounds
-}));
+}, {
+    // The form only has the file
+    maxFileBytes: 5 * 1024 * 1024,
+    maxFields: 4,
+    maxFieldBytes: 1024,
+    tooLargeMessage: "File too large (max. 5 MB)",
+    answerErrors: true,
+});
 export const PROFILE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 // Dedicated multer config for user profile images (avatars, cover images)
-export const profileUpload = withUploadBudget(multer({
+export const profileUpload = createUpload({
     storage: multer.diskStorage({
         destination: UPLOADS_DEST,
         filename: function (req, file, cb) {
@@ -340,9 +407,13 @@ export const profileUpload = withUploadBudget(multer({
             cb(null, false);
         }
     },
-    // Phone photos are often several MB; they are shrunk by processProfileImage afterwards.
-    limits: { fileSize: PROFILE_IMAGE_MAX_BYTES, files: 1 }
-}));
+}, {
+    // Phone photos are often several MB; they are shrunk by processProfileImage afterwards. Field: type.
+    maxFileBytes: PROFILE_IMAGE_MAX_BYTES,
+    maxFields: 4,
+    maxFieldBytes: 1024,
+    tooLargeMessage: "File too large (max. 10 MB)",
+});
 
 // Final size of stored profile images. Avatars are square, covers keep their aspect ratio.
 const PROFILE_IMAGE_SIZE = {
