@@ -15,6 +15,13 @@ import { purgeAccountData } from "../db-maintenance/account-data";
 const isLookupValue = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 320 && !/[\u0000-\u001f\u007f]/.test(value);
 
+/**
+ * Case-insensitive lookups fold ASCII only (SEC-004): PostgreSQL lower() also folds Unicode look-alikes
+ * (e.g. "İ" U+0130 to "i"), so "vİctim" would find "victim" and get its own login throttle key. Values with
+ * other characters only match exactly.
+ */
+const isAscii = (value: string) => /^[\x20-\x7e]*$/.test(value);
+
 /** Escapes LIKE wildcards so a search for "%" or "_" matches those characters literally. */
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
@@ -72,7 +79,7 @@ export class UserStorage {
     const [user] = await db
       .select()
       .from(users)
-      .where(sql`lower(${users.username}) = lower(${username})`)
+      .where(isAscii(username) ? sql`lower(${users.username}) = lower(${username})` : eq(users.username, username))
       .orderBy(sql`(${users.username} = ${username}) desc`, users.id)
       .limit(1);
     return user;
@@ -100,7 +107,7 @@ export class UserStorage {
     const [user] = await db
       .select()
       .from(users)
-      .where(sql`lower(${users.email}) = lower(${email})`)
+      .where(isAscii(email) ? sql`lower(${users.email}) = lower(${email})` : eq(users.email, email))
       .orderBy(sql`(${users.email} = ${email}) desc`, users.id)
       .limit(1);
     return user;

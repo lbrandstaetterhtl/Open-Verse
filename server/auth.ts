@@ -9,6 +9,7 @@ import type { User as SelectUser } from "@shared/schema";
 import { bans, updateProfileSchema, updatePasswordSchema, insertUserSchema } from "@shared/schema";
 import { sendVerificationEmail } from "./utils/email";
 import rateLimit from "express-rate-limit";
+import { z } from "zod";
 import { activityLogger } from "./services/activity-logger";
 import { SettingsService } from "./services/settings";
 import { closeSessionSockets, closeUserSockets } from "./services/websocket";
@@ -86,6 +87,15 @@ const unknownNameKey = (username: unknown) =>
   `n:${typeof username === "string" ? username.trim().toLowerCase().slice(0, 64) : ""}`;
 
 const LOGIN_LOCKED_MESSAGE = "Too many login attempts, please try again later";
+
+/**
+ * Login body (SEC-004). Account names are ASCII (usernameField); printable ASCII without spaces is accepted so
+ * older names still work, but no Unicode: PostgreSQL lower() folds look-alikes such as "İ" onto "i".
+ */
+const loginBodySchema = z.object({
+  username: z.string().trim().min(1).max(64).regex(/^[\x21-\x7e]+$/, "Invalid username"),
+  password: z.string().min(1).max(1024),
+});
 
 /** The configured INITIAL_OWNER_USERNAME cannot be taken by public registration or a rename (squatting). */
 function isReservedUsername(username: string): boolean {
@@ -493,6 +503,15 @@ export function registerAuthRoutes(app: Express) {
   });
 
   app.post("/api/login", authLimiter, (req, res, next) => {
+    // Credentials only in the JSON body (SEC-004): passport-local would fall back to the query string, which
+    // ends up in proxy logs. The body is validated strictly and passport only sees the validated values.
+    if (req.query && ("username" in req.query || "password" in req.query)) {
+      return res.status(400).json({ error: "Credentials must be sent in the request body", code: "CREDENTIALS_IN_QUERY" });
+    }
+    const parsed = loginBodySchema.safeParse(req.body);
+    if (!parsed.success) return sendValidationError(res, parsed.error);
+    req.body = parsed.data;
+
     passport.authenticate("local", (err: any, user: any, info: any) => {
       if (err) return next(err);
       if (!user) {
