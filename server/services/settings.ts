@@ -13,6 +13,8 @@ export const MASKED_SECRET = "********";
 
 const SMTP_PASSWORD_DESCRIPTION = "Password or API key for the SMTP server. Stored encrypted (key derived from SESSION_SECRET) and never shown again; changing SESSION_SECRET requires entering it again. Currently not used: email is sent via SENDGRID_API_KEY.";
 const OLD_SMTP_PASSWORD_DESCRIPTION = "Password or API Key for the SMTP server. This value is encrypted and hidden.";
+const EMAIL_VERIFICATION_DESCRIPTION = "Not enforced: verification links (GET /api/verify-email) only work when SENDGRID_API_KEY and APP_URL are set, so enforcing it would lock out new users on installations without email.";
+const OLD_EMAIL_VERIFICATION_DESCRIPTION = "Not enforced: there is no email verification link endpoint yet, so enforcing it would lock every new user out.";
 
 /* ------------------------------------------------------------------------------------------------------------
  * SEC-005: every setting value is validated by its own rule before it is stored, and settings that control
@@ -221,7 +223,7 @@ export class SettingsService {
       
       // Users
       { category: "users", key: "registration_enabled", label: "Allow Registration", value: "true", valueType: "boolean", description: "Toggle whether new users can create accounts on the platform." },
-      { category: "users", key: "require_email_verification", label: "Require Email Verification", value: "false", valueType: "boolean", description: "Not enforced: there is no email verification link endpoint yet, so enforcing it would lock every new user out." },
+      { category: "users", key: "require_email_verification", label: "Require Email Verification", value: "false", valueType: "boolean", description: EMAIL_VERIFICATION_DESCRIPTION },
       { category: "users", key: "default_user_karma", label: "Default User Karma", value: "0", valueType: "integer", description: "The starting amount of Karma given to newly registered users." },
       { category: "users", key: "max_usernames_per_ip", label: "Max Accounts per IP", value: "5", valueType: "integer", description: "Not enforced: registration is limited to 5 attempts per IP and hour. A lifetime per-IP account limit would need the registration address stored per account." },
       
@@ -296,6 +298,10 @@ export class SettingsService {
       await db.update(adminSettings)
         .set({ description: SMTP_PASSWORD_DESCRIPTION })
         .where(and(eq(adminSettings.category, "email"), eq(adminSettings.key, "smtp_password"), eq(adminSettings.description, OLD_SMTP_PASSWORD_DESCRIPTION)));
+      // The verification link endpoint exists now; installations keep the old seeded text until corrected here.
+      await db.update(adminSettings)
+        .set({ description: EMAIL_VERIFICATION_DESCRIPTION })
+        .where(and(eq(adminSettings.category, "users"), eq(adminSettings.key, "require_email_verification"), eq(adminSettings.description, OLD_EMAIL_VERIFICATION_DESCRIPTION)));
     } catch (error) {
       logger.error('system', 'Failed to encrypt stored secret settings', error);
     }
