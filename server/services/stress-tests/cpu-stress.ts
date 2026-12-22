@@ -26,13 +26,13 @@ export class CpuStressTest extends StressTest {
     const lagMonitor = setInterval(() => {
       const now = performance.now();
       const lag = now - lastTime - 1000; // 1000ms is the interval
-      if (lag > 50) {
+      if (lag > 50 && !logger.isCancelled) {
         logger.warn(`Event Loop Lag Detected: ${lag.toFixed(2)}ms`);
       }
       lastTime = now;
     }, 1000);
 
-    while (Date.now() - startTime < testDuration) {
+    while (!logger.isCancelled && Date.now() - startTime < testDuration) {
       const blockStart = performance.now();
       
       // Intensive blocking computation: Recursive Fibonacci or heavy hashing

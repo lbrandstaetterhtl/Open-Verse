@@ -22,7 +22,7 @@ export class AuthenticationStressTest extends StressTest {
     logger.log(`Concurrency: ${concurrency} | Method: Register + Login Cycle`);
 
     const workers = Array(concurrency).fill(null).map(async (_, idx) => {
-      while (Date.now() - startTime < testDuration) {
+      while (!logger.isCancelled && Date.now() - startTime < testDuration) {
         const username = `stress_user_${Date.now()}_${idx}_${Math.random().toString(36).slice(7)}`;
         const email = `${username}@osiris.test`;
         const password = 'StressTestPassword123!';

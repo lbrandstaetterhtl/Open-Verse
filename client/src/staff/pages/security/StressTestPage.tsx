@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { AdminLayout } from "@/staff/components/admin/admin-layout";
 import { PageHeader } from "@/components/layout/page-header";
@@ -56,6 +57,12 @@ export default function StressTestPage() {
   const [duration] = useState(30);
   const [currentModule, setCurrentModule] = useState<string | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
+  // Stress tests are off unless the server runs with ENABLE_STRESS_TESTS=true (SEC-020)
+  const { data: availability } = useQuery<{ enabled: boolean; tests: string[] }>({
+    queryKey: ["/api/security/stress-test/available"],
+    enabled: hasPermission("stress_test"),
+  });
+  const disabledOnServer = availability?.enabled === false;
 
   if (!hasPermission("stress_test")) {
     return (
@@ -187,6 +194,16 @@ export default function StressTestPage() {
           }
         />
 
+        {disabledOnServer && (
+          <div className="ov-panel p-4 flex items-start gap-3" role="status">
+            <AlertTriangle className="h-5 w-5 text-destructive shrink-0" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold">{t("staff:stress_test.disabled_title", "Stress tests are disabled on this server")}</p>
+              <p className="text-xs text-muted-foreground">{t("staff:stress_test.disabled_desc", "They load the process that serves all users. Run them on a staging instance started with ENABLE_STRESS_TESTS=true.")}</p>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Controllers */}
           <div className="lg:col-span-4 space-y-6">
@@ -202,12 +219,12 @@ export default function StressTestPage() {
                 {TEST_MODULES.map((module) => (
                   <button
                     key={module.id}
-                    disabled={isRunning}
+                    disabled={isRunning || disabledOnServer}
                     onClick={() => startTest(module.id)}
                     className={cn(
                       "ov-panel ov-panel-hover w-full text-left p-4 group overflow-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-0",
                       currentModule === module.id && isRunning && "ov-panel-active",
-                      isRunning && currentModule !== module.id && "opacity-50 grayscale cursor-not-allowed"
+                      ((isRunning && currentModule !== module.id) || disabledOnServer) && "opacity-50 grayscale cursor-not-allowed"
                     )}
                   >
                     <div className="flex items-center gap-4 relative z-10">

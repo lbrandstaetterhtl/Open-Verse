@@ -635,7 +635,9 @@
       "medium": "media",
       "high": "alta",
       "extreme": "estrema"
-    }
+    },
+    "disabled_title": "I test di carico sono disattivati su questo server",
+    "disabled_desc": "Caricano il processo che serve tutti gli utenti. Eseguili su un'istanza di staging avviata con ENABLE_STRESS_TESTS=true."
   },
   "admin_settings": {
     "update_success": "Impostazione aggiornata.",

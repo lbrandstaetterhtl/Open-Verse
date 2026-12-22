@@ -635,7 +635,9 @@
       "medium": "media",
       "high": "alta",
       "extreme": "extrema"
-    }
+    },
+    "disabled_title": "Las pruebas de carga están desactivadas en este servidor",
+    "disabled_desc": "Cargan el proceso que atiende a todos los usuarios. Ejecútalas en una instancia de pruebas iniciada con ENABLE_STRESS_TESTS=true."
   },
   "admin_settings": {
     "update_success": "Ajuste actualizado correctamente.",

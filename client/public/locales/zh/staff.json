@@ -635,7 +635,9 @@
       "medium": "中",
       "high": "高",
       "extreme": "极限"
-    }
+    },
+    "disabled_title": "此服务器已禁用压力测试",
+    "disabled_desc": "它们会给为所有用户提供服务的进程施加负载。请在以 ENABLE_STRESS_TESTS=true 启动的预发布实例上运行。"
   },
   "admin_settings": {
     "update_success": "设置已更新。",

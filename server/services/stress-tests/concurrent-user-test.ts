@@ -22,7 +22,7 @@ export class ConcurrentUserTest extends StressTest {
     logger.log(`Concurrecy: ${concurrency} users | Flow: Register -> Login -> Feed -> Post`);
 
     const workers = Array(concurrency).fill(null).map(async (_, idx) => {
-      while (Date.now() - startTime < testDuration) {
+      while (!logger.isCancelled && Date.now() - startTime < testDuration) {
         const userStart = performance.now();
         const api = axios.create({
           baseURL: 'http://localhost:5000',

@@ -635,7 +635,9 @@
       "medium": "medium",
       "high": "high",
       "extreme": "extreme"
-    }
+    },
+    "disabled_title": "Stress tests are disabled on this server",
+    "disabled_desc": "They load the process that serves all users. Run them on a staging instance started with ENABLE_STRESS_TESTS=true."
   },
   "admin_settings": {
     "update_success": "Setting updated successfully.",

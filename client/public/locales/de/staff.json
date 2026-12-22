@@ -635,7 +635,9 @@
       "medium": "mittel",
       "high": "hoch",
       "extreme": "extrem"
-    }
+    },
+    "disabled_title": "Stresstests sind auf diesem Server deaktiviert",
+    "disabled_desc": "Sie belasten den Prozess, der alle Benutzer bedient. Führe sie auf einer Staging-Instanz aus, die mit ENABLE_STRESS_TESTS=true gestartet wurde."
   },
   "admin_settings": {
     "update_success": "Einstellung erfolgreich aktualisiert.",

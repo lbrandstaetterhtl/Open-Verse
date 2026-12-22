@@ -38,5 +38,6 @@
   "only_owners_can_lift_a_ban_placed_by_an_owner": "Solo i proprietari possono revocare un ban imposto da un proprietario",
   "only_owners_can_change_this_setting": "Solo i proprietari possono modificare questa impostazione",
   "the_allowlist_must_contain_your_own_address": "La lista consentiti deve contenere il tuo indirizzo",
-  "rules_with_sanctions_need_the_users_and_securit": "Le regole con sanzioni richiedono i permessi utenti e sicurezza"
+  "rules_with_sanctions_need_the_users_and_securit": "Le regole con sanzioni richiedono i permessi utenti e sicurezza",
+  "stress_tests_are_disabled_on_this_server": "I test di carico sono disattivati su questo server"
 }

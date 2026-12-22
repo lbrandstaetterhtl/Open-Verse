@@ -30,7 +30,7 @@ export class DatabaseStressTest extends StressTest {
     ];
 
     const workers = Array(concurrency).fill(null).map(async () => {
-      while (Date.now() - startTime < testDuration) {
+      while (!logger.isCancelled && Date.now() - startTime < testDuration) {
         const operation = operations[Math.floor(Math.random() * operations.length)];
         const reqStart = performance.now();
         

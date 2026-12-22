@@ -26,7 +26,7 @@ export class FileUploadStressTest extends StressTest {
     const dummyBuffer = Buffer.alloc(1024 * 1024, 'osiris-stress-test');
 
     const workers = Array(concurrency).fill(null).map(async () => {
-      while (Date.now() - startTime < testDuration) {
+      while (!logger.isCancelled && Date.now() - startTime < testDuration) {
         const reqStart = performance.now();
         const form = new FormData();
         form.append('file', dummyBuffer, { filename: 'stress.jpg', contentType: 'image/jpeg' });

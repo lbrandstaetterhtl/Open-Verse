@@ -38,5 +38,6 @@
   "only_owners_can_lift_a_ban_placed_by_an_owner": "Seuls les propriétaires peuvent lever un bannissement posé par un propriétaire",
   "only_owners_can_change_this_setting": "Seuls les propriétaires peuvent modifier ce paramètre",
   "the_allowlist_must_contain_your_own_address": "La liste d'autorisation doit contenir ta propre adresse",
-  "rules_with_sanctions_need_the_users_and_securit": "Les règles avec sanctions nécessitent les droits utilisateurs et sécurité"
+  "rules_with_sanctions_need_the_users_and_securit": "Les règles avec sanctions nécessitent les droits utilisateurs et sécurité",
+  "stress_tests_are_disabled_on_this_server": "Les tests de charge sont désactivés sur ce serveur"
 }

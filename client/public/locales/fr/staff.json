@@ -635,7 +635,9 @@
       "medium": "moyenne",
       "high": "élevée",
       "extreme": "extrême"
-    }
+    },
+    "disabled_title": "Les tests de charge sont désactivés sur ce serveur",
+    "disabled_desc": "Ils chargent le processus qui sert tous les utilisateurs. Lance-les sur une instance de préproduction démarrée avec ENABLE_STRESS_TESTS=true."
   },
   "admin_settings": {
     "update_success": "Paramètre mis à jour.",

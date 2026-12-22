@@ -17,6 +17,13 @@ const stressSchema = z.object({
 }).strip();
 let running = false;
 
+/**
+ * SEC-020: stress tests load the process that serves every user (memory, CPU, sockets, DB), so they are off
+ * unless the operator starts the server with ENABLE_STRESS_TESTS=true (meant for a staging instance). Read per
+ * request so a test environment can see the current value; the UI shows a notice while they are off.
+ */
+export const stressTestsEnabled = () => process.env.ENABLE_STRESS_TESTS === 'true';
+
 router.post('/stress-test/:testName?', hasPermission('stress_test'), async (req, res) => {
   const { testName } = req.params;
   if (testName && testName !== 'all' && !testRunner.getAvailableTests().includes(testName)) {
@@ -24,6 +31,9 @@ router.post('/stress-test/:testName?', hasPermission('stress_test'), async (req,
   }
   const parsed = stressSchema.safeParse(req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
   if (!parsed.success) return sendValidationError(res, parsed.error);
+  if (!stressTestsEnabled()) {
+    return res.status(403).json({ error: "Stress tests are disabled on this server", code: "STRESS_TESTS_DISABLED" });
+  }
   if (running) return res.status(409).json({ error: "A stress test is already running", code: "STRESS_TEST_RUNNING" });
 
   const { intensity, duration } = parsed.data;
@@ -55,8 +65,11 @@ router.post('/stress-test/:testName?', hasPermission('stress_test'), async (req,
     }
     res.write(`data: ${JSON.stringify({ complete: true })}\n\n`);
   } catch (error: any) {
-    logger.error("Stress Test Framework Execution Failed", error);
-    res.write(`data: ${JSON.stringify({ error: "Stress test failed" })}\n\n`);
+    // A cancelled run (client gone) throws STRESS_TEST_CANCELLED; the logger refuses output then.
+    if (!logger.isCancelled) {
+      logger.error("Stress Test Framework Execution Failed", error);
+      res.write(`data: ${JSON.stringify({ error: "Stress test failed" })}\n\n`);
+    }
   } finally {
     running = false;
     res.end();
@@ -64,7 +77,8 @@ router.post('/stress-test/:testName?', hasPermission('stress_test'), async (req,
 });
 
 router.get('/stress-test/available', hasPermission('stress_test'), (req, res) => {
-  res.json({ tests: testRunner.getAvailableTests() });
+  const enabled = stressTestsEnabled();
+  res.json({ enabled, tests: enabled ? testRunner.getAvailableTests() : [] });
 });
 
 export default router;
