@@ -133,6 +133,8 @@ function startSession(req: Request, user: { id: number; password: string }, cb: 
     s.csrfToken = createCsrfToken();
     s.authStamp = passwordStamp(user.password);
     s.lastSeen = Date.now();
+    // Start of the absolute session lifetime (SEC-023, middleware/session-lifetime.ts)
+    s.createdAt = s.lastSeen;
     req.session.save(cb);
   });
 }
@@ -626,8 +628,11 @@ export function registerAuthRoutes(app: Express) {
       if (typeof update.email === "string" && update.email === req.user!.email) {
         delete update.email;
       } else if (typeof update.email === "string") {
-        const key = String(req.user!.id);
-        if (passwordFailures.isLocked(key) || emailConflicts.isLocked(key)) {
+        // Wrong current passwords count per session (SEC-023), so a stolen session cannot lock the owner's
+        // own session out of the password/email change.
+        const key = `${req.user!.id}:${req.sessionID}`;
+        const accountKey = String(req.user!.id);
+        if (passwordFailures.isLocked(key) || emailConflicts.isLocked(accountKey)) {
           return res.status(429).send("Too many attempts, please try again later");
         }
         const currentPassword = req.body?.currentPassword;
@@ -646,7 +651,7 @@ export function registerAuthRoutes(app: Express) {
         }
         const existingEmail = await storage.getUserByEmail(update.email);
         if (existingEmail && existingEmail.id !== req.user!.id) {
-          emailConflicts.fail(key);
+          emailConflicts.fail(accountKey);
           return res.status(400).send("Email already registered");
         }
         update.emailVerified = 0;
@@ -690,10 +695,12 @@ export function registerAuthRoutes(app: Express) {
   app.patch("/api/profile/password", passwordChangeLimiter, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
     const userId = req.user!.id;
-    const key = String(userId);
+    // Per session (SEC-023): a session gets 5 wrong current passwords per hour, independent of the address. Per
+    // account, a thief with a stolen session could lock the owner out of the password change, the only way to
+    // end the stolen session. A new session needs the password, so the thief cannot multiply the budget.
+    const key = `${userId}:${req.sessionID}`;
 
     try {
-      // Per account, so a stolen session cannot guess the current password from many addresses
       if (passwordFailures.isLocked(key)) {
         return res.status(429).send("Too many password change attempts, please try again later");
       }

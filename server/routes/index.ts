@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { setupSession, registerAuthRoutes, validateCsrf, createCsrfToken } from "../auth";
 import { staffOnly, sendApiNotFound } from "../middleware/auth";
 import { staffNetworkGuard } from "../middleware/staff-network";
+import { sessionLifetime } from "../middleware/session-lifetime";
 import { clientIpOf } from "../middleware/client-ip";
 import { staffAssetGuard, isStaffAssetPath } from "../staff-assets";
 import { storage } from "../storage";
@@ -140,6 +141,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // maintenance mode and CSRF validation, so those apply to login, registration, logout and the profile
     // routes too.
     setupSession(app, sessionParser, (req) => req.path.startsWith("/api") || isStaffAssetPath(req.path));
+
+    // 3.05. Absolute session lifetime (SEC-023, SESSION_MAX_AGE_DAYS): an old session is logged out here,
+    // before anything else uses req.user.
+    app.use(sessionLifetime);
 
     // 3.1. Admin IP allowlist (SEC-012): a staff session from an address outside security.admin_ip_allowlist
     // may use no staff power at all (any route, staff files, WebSocket); fails closed. See staff-network.ts.
