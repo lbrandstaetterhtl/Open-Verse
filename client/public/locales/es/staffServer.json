@@ -30,5 +30,10 @@
   "stress_test_not_found": "Prueba de carga no encontrada",
   "a_stress_test_is_already_running": "Ya hay una prueba de carga en curso",
   "stress_test_failed": "La prueba de carga ha fallado",
-  "invalid_ip_address": "Dirección IP no válida"
+  "invalid_ip_address": "Dirección IP no válida",
+  "you_cannot_change_your_own_account_here": "No puedes modificar tu propia cuenta aquí",
+  "you_cannot_change_sanctions_on_your_own_account": "No puedes modificar las sanciones de tu propia cuenta",
+  "you_cannot_lift_sanctions_on_your_own_account": "No puedes levantar las sanciones de tu propia cuenta",
+  "you_cannot_act_on_an_admin_who_holds_permissions": "No puedes actuar sobre un administrador que tiene permisos que tú no tienes",
+  "only_owners_can_lift_a_ban_placed_by_an_owner": "Solo los propietarios pueden levantar un bloqueo impuesto por un propietario"
 }

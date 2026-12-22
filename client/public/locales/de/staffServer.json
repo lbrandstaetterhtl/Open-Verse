@@ -30,5 +30,10 @@
   "stress_test_not_found": "Lasttest nicht gefunden",
   "a_stress_test_is_already_running": "Es läuft bereits ein Lasttest",
   "stress_test_failed": "Lasttest fehlgeschlagen",
-  "invalid_ip_address": "Ungültige IP-Adresse"
+  "invalid_ip_address": "Ungültige IP-Adresse",
+  "you_cannot_change_your_own_account_here": "Dein eigenes Konto kannst du hier nicht ändern",
+  "you_cannot_change_sanctions_on_your_own_account": "Sanktionen an deinem eigenen Konto kannst du nicht ändern",
+  "you_cannot_lift_sanctions_on_your_own_account": "Sanktionen gegen dein eigenes Konto kannst du nicht aufheben",
+  "you_cannot_act_on_an_admin_who_holds_permissions": "Du kannst nicht gegen einen Admin vorgehen, der Rechte hat, die dir fehlen",
+  "only_owners_can_lift_a_ban_placed_by_an_owner": "Nur Inhaber können eine Sperre aufheben, die ein Inhaber verhängt hat"
 }

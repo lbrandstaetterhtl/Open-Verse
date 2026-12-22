@@ -30,5 +30,10 @@
   "stress_test_not_found": "Test de charge introuvable",
   "a_stress_test_is_already_running": "Un test de charge est déjà en cours",
   "stress_test_failed": "Le test de charge a échoué",
-  "invalid_ip_address": "Adresse IP non valide"
+  "invalid_ip_address": "Adresse IP non valide",
+  "you_cannot_change_your_own_account_here": "Tu ne peux pas modifier ton propre compte ici",
+  "you_cannot_change_sanctions_on_your_own_account": "Tu ne peux pas modifier les sanctions de ton propre compte",
+  "you_cannot_lift_sanctions_on_your_own_account": "Tu ne peux pas lever les sanctions de ton propre compte",
+  "you_cannot_act_on_an_admin_who_holds_permissions": "Tu ne peux pas agir sur un admin qui a des droits que tu n'as pas",
+  "only_owners_can_lift_a_ban_placed_by_an_owner": "Seuls les propriétaires peuvent lever un bannissement posé par un propriétaire"
 }
