@@ -14,6 +14,8 @@ export const MASKED_SECRET = "********";
 const SMTP_PASSWORD_DESCRIPTION = "Password or API key for the SMTP server. Stored encrypted (key derived from SESSION_SECRET) and never shown again; changing SESSION_SECRET requires entering it again. Currently not used: email is sent via SENDGRID_API_KEY.";
 const OLD_SMTP_PASSWORD_DESCRIPTION = "Password or API Key for the SMTP server. This value is encrypted and hidden.";
 const EMAIL_VERIFICATION_DESCRIPTION = "Not enforced: verification links (GET /api/verify-email) only work when SENDGRID_API_KEY and APP_URL are set, so enforcing it would lock out new users on installations without email.";
+const SESSION_TIMEOUT_DESCRIPTION = "Minutes of inactivity after which a session ends (minimum 5, 0 = off). Independently, every session ends at the latest SESSION_MAX_AGE_DAYS (default 30) days after login.";
+const OLD_SESSION_TIMEOUT_DESCRIPTION = "Minutes of inactivity after which a session ends (minimum 5, 0 = off; sessions end after 24 hours in any case).";
 const OLD_EMAIL_VERIFICATION_DESCRIPTION = "Not enforced: there is no email verification link endpoint yet, so enforcing it would lock every new user out.";
 
 /* ------------------------------------------------------------------------------------------------------------
@@ -234,7 +236,7 @@ export class SettingsService {
       { category: "content", key: "profanity_filter_enabled", label: "Enable Profanity Filter", value: "true", valueType: "boolean", description: "Automatically censor known profanity and slurs in posts and comments." },
       
       // Security
-      { category: "security", key: "session_timeout_minutes", label: "Session Timeout", value: "0", valueType: "integer", description: "Minutes of inactivity after which a session ends (minimum 5, 0 = off; sessions end after 24 hours in any case)." },
+      { category: "security", key: "session_timeout_minutes", label: "Session Timeout", value: "0", valueType: "integer", description: SESSION_TIMEOUT_DESCRIPTION },
       { category: "security", key: "max_login_attempts", label: "Max Login Attempts", value: "5", valueType: "integer", description: "Not enforced: an account is locked for 15 minutes after 20 failed logins (a low value would let anyone lock other users out)." },
       { category: "security", key: "admin_ip_allowlist", label: "Admin IP Allowlist", value: "", valueType: "text", description: "Comma-separated list of IP addresses allowed to access the admin dashboard. Leave blank to disable." },
       { category: "security", key: "data_retention_days", label: "Activity Log Retention (Days)", value: "90", valueType: "integer", description: "Activity logs and anomaly events (with IP addresses and user agents) older than this are deleted once a day. 0 = keep forever." },
@@ -302,6 +304,10 @@ export class SettingsService {
       await db.update(adminSettings)
         .set({ description: EMAIL_VERIFICATION_DESCRIPTION })
         .where(and(eq(adminSettings.category, "users"), eq(adminSettings.key, "require_email_verification"), eq(adminSettings.description, OLD_EMAIL_VERIFICATION_DESCRIPTION)));
+      // Sessions now have an absolute lifetime (SESSION_MAX_AGE_DAYS); correct the old seeded text.
+      await db.update(adminSettings)
+        .set({ description: SESSION_TIMEOUT_DESCRIPTION })
+        .where(and(eq(adminSettings.category, "security"), eq(adminSettings.key, "session_timeout_minutes"), eq(adminSettings.description, OLD_SESSION_TIMEOUT_DESCRIPTION)));
     } catch (error) {
       logger.error('system', 'Failed to encrypt stored secret settings', error);
     }
