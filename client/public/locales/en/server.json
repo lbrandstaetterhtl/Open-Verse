@@ -262,5 +262,7 @@
   "you_cannot_delete_this_content": "You cannot delete this content",
   "you_cannot_remove_this_comment": "You cannot remove this comment",
   "credentials_must_be_sent_in_the_request_body": "Credentials must be sent in the request body",
-  "enter_your_current_password_to_change_the_email": "Enter your current password to change the email address"
+  "enter_your_current_password_to_change_the_email": "Enter your current password to change the email address",
+  "the_file_is_not_a_valid_video": "The file is not a valid video",
+  "videos_with_location_or_sensor_data_tracks_are_n": "Videos with location or sensor data tracks are not supported"
 }

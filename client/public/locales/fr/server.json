@@ -262,5 +262,7 @@
   "you_cannot_delete_this_content": "Tu ne peux pas supprimer ce contenu",
   "you_cannot_remove_this_comment": "Tu ne peux pas supprimer ce commentaire",
   "credentials_must_be_sent_in_the_request_body": "Les identifiants doivent être envoyés dans le corps de la requête",
-  "enter_your_current_password_to_change_the_email": "Saisis ton mot de passe actuel pour modifier l'adresse e-mail"
+  "enter_your_current_password_to_change_the_email": "Saisis ton mot de passe actuel pour modifier l'adresse e-mail",
+  "the_file_is_not_a_valid_video": "Ce fichier n'est pas une vidéo valide",
+  "videos_with_location_or_sensor_data_tracks_are_n": "Les vidéos avec des pistes de localisation ou de données de capteurs ne sont pas prises en charge"
 }

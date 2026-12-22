@@ -262,5 +262,7 @@
   "you_cannot_delete_this_content": "你不能删除此内容",
   "you_cannot_remove_this_comment": "你不能移除此评论",
   "credentials_must_be_sent_in_the_request_body": "登录凭据必须在请求正文中发送",
-  "enter_your_current_password_to_change_the_email": "请输入当前密码以更改电子邮件地址"
+  "enter_your_current_password_to_change_the_email": "请输入当前密码以更改电子邮件地址",
+  "the_file_is_not_a_valid_video": "该文件不是有效的视频",
+  "videos_with_location_or_sensor_data_tracks_are_n": "不支持包含位置或传感器数据轨道的视频"
 }

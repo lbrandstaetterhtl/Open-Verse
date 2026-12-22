@@ -262,5 +262,7 @@
   "you_cannot_delete_this_content": "Diesen Inhalt kannst du nicht löschen",
   "you_cannot_remove_this_comment": "Diesen Kommentar kannst du nicht entfernen",
   "credentials_must_be_sent_in_the_request_body": "Anmeldedaten müssen im Anfragetext gesendet werden",
-  "enter_your_current_password_to_change_the_email": "Gib dein aktuelles Passwort ein, um die E-Mail-Adresse zu ändern"
+  "enter_your_current_password_to_change_the_email": "Gib dein aktuelles Passwort ein, um die E-Mail-Adresse zu ändern",
+  "the_file_is_not_a_valid_video": "Die Datei ist kein gültiges Video",
+  "videos_with_location_or_sensor_data_tracks_are_n": "Videos mit Standort- oder Sensordatenspuren werden nicht unterstützt"
 }
