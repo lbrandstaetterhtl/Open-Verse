@@ -1,10 +1,12 @@
 import { db } from "../db";
-import { users, bans, autoPunishmentRules, autoPunishmentExecutions, anomalyEvents } from "@shared/schema";
-import { eq, and, gte, count, sql, isNull } from "drizzle-orm";
+import { users, bans, autoPunishmentRules, autoPunishmentExecutions, anomalyEvents, activityLogs } from "@shared/schema";
+import { eq, and, gte, count, isNull, inArray, or, gt } from "drizzle-orm";
 import { notificationService } from "./notification-service";
-import { alertService } from "./alert-service";
 import { apLogger } from "../logger/service-loggers";
 import { logger } from "../logger";
+import { isStaffUser } from "../middleware/auth";
+import { withKeyedLock } from "../security/keyed-lock";
+import { parseJsonObject, sourceKeyOf } from "../security/anomaly-subject";
 
 export interface AnomalyContext {
   id?: number;
@@ -16,21 +18,55 @@ export interface AnomalyContext {
   deviceFingerprint?: string | null;
 }
 
+/**
+ * Who a rule acts on (SEC-001): an account for anomalies about what the account did itself, or the source
+ * (address / device) for anomalies anyone can trigger about any account (failed logins). Account actions are
+ * never applied to source anomalies, so a third party cannot get an account punished.
+ */
+type Subject =
+  | { kind: "account"; key: string; userId: number }
+  | { kind: "source"; key: string; ip?: string; deviceId?: string };
+
+const ACCOUNT_ACTIONS = new Set(["warn", "freeze", "shadow_ban", "temp_ban", "permanent_ban"]);
+// An address a staff account signed in from within this time is never banned automatically.
+const STAFF_ADDRESS_MEMORY_MS = 30 * 24 * 3600 * 1000;
+// Upper bound for rows scanned when matching source anomalies / executions by their stored source key
+const MAX_SOURCE_ROWS = 2000;
+
+function subjectOf(anomaly: AnomalyContext): Subject | null {
+  if (anomaly.userId) return { kind: "account", key: `user:${anomaly.userId}`, userId: anomaly.userId };
+  const key = sourceKeyOf({ ip: anomaly.ipAddress, deviceId: anomaly.deviceFingerprint });
+  if (!key) return null;
+  return { kind: "source", key, ip: anomaly.ipAddress ?? undefined, deviceId: anomaly.deviceFingerprint ?? undefined };
+}
+
+const userIdOf = (subject: Subject) => (subject.kind === "account" ? subject.userId : undefined);
+
 class AutoPunishmentEngine {
-  // APE-FIX [DRY-001]: Safe Operational Configuration
-  private readonly DRY_RUN = process.env.AUTO_PUNISHMENT_DRY_RUN === 'true';
+  // Punishes only when explicitly switched on (AUTO_PUNISHMENT_DRY_RUN=false, as documented in .env.example and
+  // DEPLOYMENT.md); a missing variable means "only log" (SEC-001).
+  private readonly DRY_RUN = process.env.AUTO_PUNISHMENT_DRY_RUN !== 'false';
   private readonly WHITELIST = (process.env.AUTO_PUNISHMENT_WHITELIST || '').split(',').map(Number).filter(n => !isNaN(n));
 
   async evaluate(anomaly: AnomalyContext): Promise<void> {
-    if (!anomaly.userId) return;
-    
-    // APE-FIX [BUG-012]: Whitelist protection
-    if (this.WHITELIST.includes(anomaly.userId)) {
-      apLogger.ruleEvaluated('WHITELIST', anomaly.userId, 'skip', 'User is whitelisted');
-      return;
-    }
+    const subject = subjectOf(anomaly);
+    if (!subject) return;
 
     try {
+      if (subject.kind === "account") {
+        // APE-FIX [BUG-012]: Whitelist protection
+        if (this.WHITELIST.includes(subject.userId)) {
+          apLogger.ruleEvaluated('WHITELIST', subject.userId, 'skip', 'User is whitelisted');
+          return;
+        }
+        // Staff accounts (admins, owners) are never punished automatically, whatever a rule says (SEC-001):
+        // the anomaly stays open for a human to look at.
+        if (await this.isStaffAccount(subject.userId)) {
+          apLogger.ruleEvaluated('STAFF', subject.userId, 'skip', 'Staff accounts are never punished automatically');
+          return;
+        }
+      }
+
       const rules = await db.select()
         .from(autoPunishmentRules)
         .where(and(
@@ -40,18 +76,45 @@ class AutoPunishmentEngine {
         .execute();
 
       for (const rule of rules) {
-        await this.evaluateRule(rule, anomaly);
+        await this.evaluateRule(rule, anomaly, subject);
       }
     } catch (error) {
-      logger.error('security', 'AutoPunishment evaluation failed', error, { anomalyType: anomaly.anomalyType, userId: anomaly.userId });
+      logger.error('security', 'AutoPunishment evaluation failed', error, { anomalyType: anomaly.anomalyType, subject: subject.key });
     }
+  }
+
+  private async isStaffAccount(userId: number): Promise<boolean> {
+    const [user] = await db.select({ role: users.role, isAdmin: users.isAdmin }).from(users).where(eq(users.id, userId)).limit(1);
+    return !!user && (isStaffUser(user) || user.isAdmin === 1);
+  }
+
+  /** Whether a staff account signed in from this address recently (shared office/NAT address of an admin). */
+  private async isStaffAddress(ip: string): Promise<boolean> {
+    const rows = await db.select({ id: activityLogs.id })
+      .from(activityLogs)
+      .innerJoin(users, eq(users.id, activityLogs.userId))
+      .where(and(
+        eq(activityLogs.action, 'auth.login'),
+        eq(activityLogs.status, 'success'),
+        eq(activityLogs.ipAddress, ip),
+        gte(activityLogs.createdAt, new Date(Date.now() - STAFF_ADDRESS_MEMORY_MS)),
+        or(inArray(users.role, ['admin', 'owner']), eq(users.isAdmin, 1))
+      ))
+      .limit(1);
+    return rows.length > 0;
   }
 
   private async evaluateRule(
     rule: typeof autoPunishmentRules.$inferSelect,
-    anomaly: AnomalyContext
+    anomaly: AnomalyContext,
+    subject: Subject
   ): Promise<void> {
-    const logPrefix = `[AutoPunishment] Rule "${rule.name}" (${rule.id}):`;
+    const userId = userIdOf(subject);
+
+    if (subject.kind === "source" && ACCOUNT_ACTIONS.has(rule.action)) {
+      apLogger.ruleEvaluated(rule.name, undefined, 'skip', `Account action ${rule.action} on an anomaly about a source (${subject.key}), not an account`);
+      return;
+    }
 
     // APE-FIX [SEV-001]: High-Resolution Severity Comparison
     const severityOrder: Record<string, number> = {
@@ -61,67 +124,104 @@ class AutoPunishmentEngine {
       high:     3,
       critical: 4,
     };
-    
+
     const anomalySeverity = severityOrder[anomaly.severity] ?? 0;
     const thresholdSeverity = severityOrder[rule.severityThreshold] ?? 2;
 
     if (anomalySeverity < thresholdSeverity) {
-      apLogger.ruleEvaluated(rule.name, anomaly.userId!, 'skip', `Severity ${anomaly.severity} < ${rule.severityThreshold}`);
+      apLogger.ruleEvaluated(rule.name, userId, 'skip', `Severity ${anomaly.severity} < ${rule.severityThreshold}`);
       return;
     }
 
-    const now = Math.floor(Date.now() / 1000);
+    // Cooldown check, escalation count and execution run one after another per (rule, subject): parallel
+    // anomalies cannot all pass the cooldown before the first execution is recorded (SEC-001).
+    await withKeyedLock(`rule|${rule.id}|${subject.key}`, async () => {
+      // APE-FIX [BUG-011]: Robust Cooldown Check
+      if (await this.inCooldown(rule, subject)) {
+        apLogger.ruleEvaluated(rule.name, userId, 'skip', 'Cooldown active');
+        return;
+      }
 
-    // APE-FIX [BUG-011]: Robust Cooldown Check
-    const [recentExecution] = await db.select()
+      // APE-FIX [BUG-007]: Escalation Safety Puffer
+      if (rule.escalateAfterCount && rule.escalateAfterCount > 1) {
+        const recentAnomalies = await this.countAnomalies(anomaly.anomalyType, subject, rule.escalationWindowHours ?? 24);
+        if (recentAnomalies < rule.escalateAfterCount) {
+          apLogger.ruleEvaluated(rule.name, userId, 'skip', `Only ${recentAnomalies}/${rule.escalateAfterCount} anomalies in window`);
+          return;
+        }
+      }
+
+      // APE-FIX [DRY-001]: Dry-Run Mode
+      if (this.DRY_RUN) {
+        apLogger.dryRun(rule.name, rule.action, userId);
+        return;
+      }
+
+      if (rule.action === 'ip_ban' && subject.kind === "source" && subject.ip && await this.isStaffAddress(subject.ip)) {
+        apLogger.ruleEvaluated(rule.name, undefined, 'skip', 'A staff account signed in from this address recently');
+        return;
+      }
+
+      // APE-FIX [MAT-001]: Account Maturity Check
+      if (subject.kind === "account" && ['freeze', 'temp_ban', 'permanent_ban'].includes(rule.action)) {
+        const isMature = await this.isAccountMatureEnough(subject.userId);
+        if (!isMature) {
+          apLogger.ruleEvaluated(rule.name, userId, 'skip', 'Account too new (<24h), downgrading to warn');
+          await this.executeAction({ ...rule, action: 'warn', actionReason: `[MATURITY-DOWNGRADE] ${rule.actionReason}` }, anomaly, subject);
+          return;
+        }
+      }
+
+      apLogger.ruleEvaluated(rule.name, userId, 'execute', `Action: ${rule.action}`);
+      await this.executeAction(rule, anomaly, subject);
+    });
+  }
+
+  private async inCooldown(rule: typeof autoPunishmentRules.$inferSelect, subject: Subject): Promise<boolean> {
+    const since = new Date(Date.now() - (rule.cooldownHours ?? 1) * 3600 * 1000);
+    if (subject.kind === "account") {
+      const [recent] = await db.select({ id: autoPunishmentExecutions.id })
+        .from(autoPunishmentExecutions)
+        .where(and(
+          eq(autoPunishmentExecutions.ruleId, rule.id),
+          eq(autoPunishmentExecutions.userId, subject.userId),
+          gte(autoPunishmentExecutions.createdAt, since)
+        ))
+        .limit(1);
+      return !!recent;
+    }
+    const recent = await db.select({ detail: autoPunishmentExecutions.actionDetail })
       .from(autoPunishmentExecutions)
       .where(and(
         eq(autoPunishmentExecutions.ruleId, rule.id),
-        eq(autoPunishmentExecutions.userId, anomaly.userId!),
-        gte(autoPunishmentExecutions.createdAt, new Date(Date.now() - (rule.cooldownHours ?? 1) * 3600 * 1000))
+        isNull(autoPunishmentExecutions.userId),
+        gte(autoPunishmentExecutions.createdAt, since)
       ))
-      .limit(1);
+      .limit(MAX_SOURCE_ROWS);
+    return recent.some((r: { detail: string | null }) => parseJsonObject(r.detail).target === subject.key);
+  }
 
-    if (recentExecution) {
-      apLogger.ruleEvaluated(rule.name, anomaly.userId!, 'skip', `Cooldown active (last: ${recentExecution.createdAt})`);
-      return; 
-    }
-
-    // APE-FIX [BUG-007]: Escalation Safety Puffer
-    if (rule.escalateAfterCount && rule.escalateAfterCount > 1) {
-      const result = await db.select({ count: count() })
+  private async countAnomalies(anomalyType: string, subject: Subject, windowHours: number): Promise<number> {
+    const since = new Date(Date.now() - windowHours * 3600 * 1000);
+    if (subject.kind === "account") {
+      const [result] = await db.select({ count: count() })
         .from(anomalyEvents)
         .where(and(
-          eq(anomalyEvents.userId, anomaly.userId!),
-          eq(anomalyEvents.anomalyType, anomaly.anomalyType),
-          gte(anomalyEvents.createdAt, new Date(Date.now() - (rule.escalationWindowHours ?? 24) * 3600 * 1000))
-        )).execute();
-
-      const recentAnomalies = result[0]?.count ?? 0;
-      if (recentAnomalies < rule.escalateAfterCount) {
-        apLogger.ruleEvaluated(rule.name, anomaly.userId!, 'skip', `Only ${recentAnomalies}/${rule.escalateAfterCount} anomalies in window`);
-        return;
-      }
+          eq(anomalyEvents.userId, subject.userId),
+          eq(anomalyEvents.anomalyType, anomalyType),
+          gte(anomalyEvents.createdAt, since)
+        ));
+      return result?.count ?? 0;
     }
-
-    // APE-FIX [DRY-001]: Dry-Run Mode
-    if (this.DRY_RUN) {
-      apLogger.dryRun(rule.name, rule.action, anomaly.userId!);
-      return;
-    }
-
-    // APE-FIX [MAT-001]: Account Maturity Check
-    if (['freeze', 'temp_ban', 'permanent_ban'].includes(rule.action)) {
-      const isMature = await this.isAccountMatureEnough(anomaly.userId!);
-      if (!isMature) {
-        apLogger.ruleEvaluated(rule.name, anomaly.userId!, 'skip', 'Account too new (<24h), downgrading to warn');
-        await this.executeAction({ ...rule, action: 'warn', actionReason: `[MATURITY-DOWNGRADE] ${rule.actionReason}` }, anomaly);
-        return;
-      }
-    }
-
-    apLogger.ruleEvaluated(rule.name, anomaly.userId!, 'execute', `Action: ${rule.action}`);
-    await this.executeAction(rule, anomaly);
+    const rows = await db.select({ evidence: anomalyEvents.evidence })
+      .from(anomalyEvents)
+      .where(and(
+        isNull(anomalyEvents.userId),
+        eq(anomalyEvents.anomalyType, anomalyType),
+        gte(anomalyEvents.createdAt, since)
+      ))
+      .limit(MAX_SOURCE_ROWS);
+    return rows.filter((r: { evidence: string | null }) => parseJsonObject(r.evidence).source === subject.key).length;
   }
 
   private async isAccountMatureEnough(userId: number): Promise<boolean> {
@@ -134,12 +234,13 @@ class AutoPunishmentEngine {
 
   private async executeAction(
     rule: typeof autoPunishmentRules.$inferSelect,
-    anomaly: AnomalyContext
+    anomaly: AnomalyContext,
+    subject: Subject
   ): Promise<void> {
     let banId: number | undefined;
     let success = true;
     let errorMessage: string | undefined;
-    const now = Math.floor(Date.now() / 1000);
+    const userId = userIdOf(subject);
 
     try {
       const expiresAtDate = rule.actionDurationHours ? new Date(Date.now() + (rule.actionDurationHours * 3600 * 1000)) : null;
@@ -148,7 +249,7 @@ class AutoPunishmentEngine {
         case 'warn': {
           // A system notification (no actor) with the rule's reason
           const sent = await notificationService.notify({
-            userId: anomaly.userId!,
+            userId: userId!,
             type: "system_warning",
             title: "Account warning",
             message: rule.actionReason,
@@ -160,13 +261,13 @@ class AutoPunishmentEngine {
         case 'freeze':
           await db.update(users)
             .set({ isFrozen: 1, frozenUntil: expiresAtDate, freezeReason: rule.actionReason })
-            .where(eq(users.id, anomaly.userId!));
+            .where(eq(users.id, userId!));
           break;
 
-        case 'shadow_ban':
+        case 'shadow_ban': {
           const [shadowBan] = await db.insert(bans).values({
             banType: 'shadow',
-            userId: anomaly.userId,
+            userId,
             reason: rule.actionReason,
             severity: 'medium',
             isPermanent: expiresAtDate ? 0 : 1,
@@ -177,15 +278,16 @@ class AutoPunishmentEngine {
             createdAt: new Date(),
             updatedAt: new Date()
           }).returning();
-          await db.update(users).set({ isShadowBanned: 1 }).where(eq(users.id, anomaly.userId!));
+          await db.update(users).set({ isShadowBanned: 1 }).where(eq(users.id, userId!));
           banId = shadowBan.id;
           break;
+        }
 
         case 'temp_ban':
-        case 'permanent_ban':
+        case 'permanent_ban': {
           const [accountBan] = await db.insert(bans).values({
             banType: 'account',
-            userId: anomaly.userId,
+            userId,
             reason: rule.actionReason,
             severity: rule.action === 'permanent_ban' ? 'permanent' : 'high',
             // without an end date a "temporary" ban would never be active (ban-check: permanent OR expiresAt > now)
@@ -198,12 +300,27 @@ class AutoPunishmentEngine {
           }).returning();
           banId = accountBan.id;
           break;
+        }
 
-        case 'ip_ban':
-          if (anomaly.ipAddress) {
+        case 'ip_ban': {
+          const ip = subject.kind === "source" ? subject.ip : undefined;
+          if (ip) {
+            // One active ban per address is enough
+            const [active] = await db.select({ id: bans.id }).from(bans)
+              .where(and(
+                eq(bans.banType, 'ip'),
+                eq(bans.ipAddress, ip),
+                eq(bans.isActive, 1),
+                or(eq(bans.isPermanent, 1), gt(bans.expiresAt, new Date()))
+              ))
+              .limit(1);
+            if (active) {
+              banId = active.id;
+              break;
+            }
             const [ipBan] = await db.insert(bans).values({
               banType: 'ip',
-              ipAddress: anomaly.ipAddress,
+              ipAddress: ip,
               reason: rule.actionReason,
               severity: 'high',
               isPermanent: expiresAtDate ? 0 : 1,
@@ -216,6 +333,7 @@ class AutoPunishmentEngine {
             banId = ipBan.id;
           }
           break;
+        }
       }
 
       if (anomaly.id) {
@@ -228,19 +346,20 @@ class AutoPunishmentEngine {
       success = false;
       // A fixed code for the admin screen; the exception itself only goes to the server log.
       errorMessage = rule.action === 'warn' ? 'NOTIFY_FAILED' : 'ACTION_FAILED';
-      logger.error('security', `AutoPunishment action execution failed: ${rule.action}`, error, { userId: anomaly.userId, ruleId: rule.id });
+      logger.error('security', `AutoPunishment action execution failed: ${rule.action}`, error, { subject: subject.key, ruleId: rule.id });
     }
 
-    apLogger.actionExecuted(rule.name, rule.action, anomaly.userId!, success);
+    apLogger.actionExecuted(rule.name, rule.action, userId, success);
 
     await db.insert(autoPunishmentExecutions).values({
       ruleId: rule.id,
       ruleName: rule.name,
       anomalyId: anomaly.id || null,
-      userId: anomaly.userId,
+      userId: userId ?? null,
       banId: banId || null,
       actionTaken: rule.action,
-      actionDetail: JSON.stringify({ reason: rule.actionReason }),
+      // `target` is the subject key; cooldowns for source subjects (no account) match on it.
+      actionDetail: JSON.stringify({ reason: rule.actionReason, target: subject.key }),
       success: success ? 1 : 0,
       errorMessage: errorMessage || null,
       createdAt: new Date(),

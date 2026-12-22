@@ -16,8 +16,10 @@ import { logger } from "./logger";
 import { hashPassword, verifyPassword, burnPasswordCheck, passwordStamp } from "./utils/password-hash";
 import { toSelfUser } from "./utils/public-user";
 import { activeBanCondition } from "./services/bulk-action-service";
-import { issueDeviceId } from "./middleware/ban-check";
+import { issueDeviceId, deviceIdFor } from "./middleware/ban-check";
 import { createHash } from "node:crypto";
+import { FailureCounter } from "./security/failure-counter";
+import { loginAttempt, isLoginLocked, recordLoginFailure, recordLoginSuccess, rememberDevice } from "./security/login-throttle";
 
 import { sendValidationError, sendInternalError } from "./utils/http-errors";
 declare global {
@@ -68,50 +70,6 @@ export const validateCsrf = (req: any, res: any, next: any) => {
   next();
 };
 
-/**
- * Failed attempts per account (not per IP: X-Forwarded-For can be chosen by a client that reaches the app
- * directly). After `max` failures within `windowMs` the account is locked until the window ends.
- */
-class FailureCounter {
-  private readonly entries = new Map<string, { count: number; resetAt: number }>();
-
-  constructor(private readonly max: number, private readonly windowMs: number) {
-    setInterval(() => this.prune(), Math.min(windowMs, 10 * 60 * 1000)).unref();
-  }
-
-  private current(key: string) {
-    const e = this.entries.get(key);
-    if (e && e.resetAt <= Date.now()) {
-      this.entries.delete(key);
-      return undefined;
-    }
-    return e;
-  }
-
-  isLocked(key: string): boolean {
-    return (this.current(key)?.count ?? 0) >= this.max;
-  }
-
-  fail(key: string) {
-    const e = this.current(key);
-    if (e) e.count++;
-    else this.entries.set(key, { count: 1, resetAt: Date.now() + this.windowMs });
-  }
-
-  reset(key: string) {
-    this.entries.delete(key);
-  }
-
-  private prune() {
-    const now = Date.now();
-    this.entries.forEach((e, k) => {
-      if (e.resetAt <= now) this.entries.delete(k);
-    });
-  }
-}
-
-// 20 failed logins per account in 15 minutes (the same budget the per-IP limiter gives one address)
-const loginFailures = new FailureCounter(20, 15 * 60 * 1000);
 // 5 wrong current passwords per account and hour on PATCH /api/profile/password
 const passwordFailures = new FailureCounter(5, 60 * 60 * 1000);
 // 5 attempts per account and hour to change the email to one that is already registered: the answer says
@@ -123,8 +81,11 @@ const UNKNOWN_ACCOUNT = "[unknown account]";
 /** A short, non-reversible tag for a typed login name, so repeated attempts can still be correlated in the logs. */
 const nameTag = (name: string) => createHash("sha256").update(name).digest("hex").slice(0, 12);
 
-const accountKey = (username: unknown) =>
-  typeof username === "string" && username.trim() ? username.trim().toLowerCase().slice(0, 64) : undefined;
+/** Throttle key for a login name that matches no account (existing accounts are keyed by id). */
+const unknownNameKey = (username: unknown) =>
+  `n:${typeof username === "string" ? username.trim().toLowerCase().slice(0, 64) : ""}`;
+
+const LOGIN_LOCKED_MESSAGE = "Too many login attempts, please try again later";
 
 /** The configured INITIAL_OWNER_USERNAME cannot be taken by public registration or a rename (squatting). */
 function isReservedUsername(username: string): boolean {
@@ -212,7 +173,22 @@ export function setupSession(app: Express, sessionParser: any, needsSession: (re
     new LocalStrategy({ passReqToCallback: true }, async (req, username, password, done) => {
       try {
         const user = await storage.getUserByUsername(username);
+        // Throttling per (account, source) and per account for unknown devices, see security/login-throttle.ts.
+        // A locked attempt is answered before any password check, for unknown names exactly as for accounts.
+        const attempt = loginAttempt(req, user ? `u:${user.id}` : unknownNameKey(username), user?.id);
+        if (isLoginLocked(attempt)) {
+          logger.securityEvent({
+            type: "ACCOUNT_LOCKED",
+            ip: req.ip || req.socket.remoteAddress,
+            severity: "high",
+            details: { usernameTag: nameTag(attempt.accountKey) },
+          });
+          return done(null, false, { message: LOGIN_LOCKED_MESSAGE });
+        }
+        const deviceId = deviceIdFor(req);
+
         if (!user) {
+          recordLoginFailure(attempt);
           // Same bcrypt cost as for an existing account, so the answer time does not reveal the username.
           await burnPasswordCheck(password);
           // The typed name is not stored: it is often a password typed into the wrong field.
@@ -227,7 +203,7 @@ export function setupSession(app: Express, sessionParser: any, needsSession: (re
             description: `Fehlgeschlagener Login-Versuch (User not found)`,
             severity: 'warning',
             status: 'failure',
-            metadata: { username: UNKNOWN_ACCOUNT },
+            metadata: { username: UNKNOWN_ACCOUNT, deviceId },
             req,
           });
           return done(null, false, { message: "Invalid username or password" });
@@ -235,20 +211,26 @@ export function setupSession(app: Express, sessionParser: any, needsSession: (re
 
         const { isValid, needsRehash } = await verifyPassword(password, user.password);
         if (!isValid) {
+          recordLoginFailure(attempt);
           logger.authEvent({
             event: 'login_failed',
             userId: user.id,
             username: user.username,
             reason: "Invalid password",
           });
+          // Logged as an action of the (anonymous) source against the account, not as an action of the account:
+          // anomaly detection and auto-punishment act on whoever sends the attempts, never on the target, which
+          // the sender chooses freely (SEC-001).
           activityLogger.log({
-            userId: user.id,
             action: 'auth.login_failed',
             category: 'auth',
             description: `Fehlgeschlagener Login-Versuch für ${user.username}`,
+            targetType: 'User',
+            targetId: String(user.id),
+            targetLabel: user.username,
             severity: 'warning',
             status: 'failure',
-            metadata: { username: user.username },
+            metadata: { username: user.username, deviceId },
             req,
           });
           return done(null, false, { message: "Invalid username or password" });
@@ -256,6 +238,7 @@ export function setupSession(app: Express, sessionParser: any, needsSession: (re
 
         // Account ban (bans table; temporary bans end once they expired)
         if (await isAccountBanned(user)) {
+          recordLoginFailure(attempt);
           logger.authEvent({
             event: 'login_failed',
             userId: user.id,
@@ -266,6 +249,7 @@ export function setupSession(app: Express, sessionParser: any, needsSession: (re
             message: "Your account has been banned. Please contact support.",
           });
         }
+        recordLoginSuccess(attempt);
 
         // Transparently upgrade older hashes (scrypt, bcrypt without pre-hash) to the current scheme
         if (needsRehash) {
@@ -484,7 +468,7 @@ export function registerAuthRoutes(app: Express) {
       const created = user;
       startSession(req, created, (err) => {
         if (err) return sendInternalError(res, err, "auth session failed");
-        issueDeviceId(req, res);
+        rememberDevice(req, res, created.id, issueDeviceId(req, res));
         logger.authEvent({
           event: 'register',
           userId: created.id,
@@ -509,28 +493,16 @@ export function registerAuthRoutes(app: Express) {
   });
 
   app.post("/api/login", authLimiter, (req, res, next) => {
-    const key = accountKey(req.body?.username);
-    if (key && loginFailures.isLocked(key)) {
-      logger.securityEvent({
-        type: "ACCOUNT_LOCKED",
-        ip: req.ip || req.socket.remoteAddress,
-        severity: "high",
-        details: { usernameTag: nameTag(key) },
-      });
-      return res.status(429).send("Too many login attempts, please try again later");
-    }
-
     passport.authenticate("local", (err: any, user: any, info: any) => {
       if (err) return next(err);
       if (!user) {
-        if (key) loginFailures.fail(key);
+        if (info?.message === LOGIN_LOCKED_MESSAGE) return res.status(429).send(LOGIN_LOCKED_MESSAGE);
         return res.status(401).send(info?.message || "Invalid credentials");
       }
-      if (key) loginFailures.reset(key);
 
       startSession(req, user, (err) => {
         if (err) return next(err);
-        issueDeviceId(req, res);
+        rememberDevice(req, res, user.id, issueDeviceId(req, res));
         logger.authEvent({
           event: 'login',
           userId: user.id,

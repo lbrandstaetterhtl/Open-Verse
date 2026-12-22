@@ -5,55 +5,67 @@ import { alertService } from "./alert-service";
 import { autoPunishmentEngine } from "./auto-punishment-engine";
 import { anomalyLogger, dbLogger } from "../logger/service-loggers";
 import { logger } from "../logger";
+import { withKeyedLock } from "../security/keyed-lock";
+import { parseJsonObject, sourceKeyOf } from "../security/anomaly-subject";
+
+// pg_advisory_xact_lock namespace for "one open anomaly per (type, subject)"
+const LOCK_ANOMALY = 7401;
+// Upper bound for rows scanned when matching source anomalies by their evidence
+const MAX_SOURCE_ROWS = 2000;
+const DEVICE_ID = /^[a-f0-9]{32}$/;
 
 class AnomalyDetector {
 
   /**
-   * APE-FIX [BUG-001]: Brute Force logic hardened
-   * - Only counts 'auth.login_failed' actions
-   * - Only counts 'failure' status
-   * - Dynamic threshold based on recent history to prevent lockouts
+   * Brute force (SEC-001): failed logins are counted per SOURCE (client address), never per target account.
+   * The sender picks the account name freely, so an anomaly on the target would let anyone get any account
+   * (also owners) frozen or banned. The anomaly carries the address (and the browser's device id, if it sent
+   * one); rules can act on that source (ip_ban), never on an account.
    */
   async checkBruteForce(entry: any): Promise<void> {
     if (entry.action !== 'auth.login_failed') return;
-    const ip = entry.ipAddress || "unknown";
-    
-    // Check recent anomalies for dynamic penalization
-    const [recentAnomalies] = await db.select({ count: count() })
+    const ip = typeof entry.ipAddress === "string" && entry.ipAddress ? entry.ipAddress : undefined;
+    if (!ip) return;
+    const source = sourceKeyOf({ ip });
+    const metadata = parseJsonObject(entry.metadata);
+    const deviceId = typeof metadata.deviceId === "string" && DEVICE_ID.test(metadata.deviceId) ? metadata.deviceId : undefined;
+
+    // Open anomalies of this source in the last 24 h lower the threshold (repeat offenders)
+    const recent = await db.select({ evidence: anomalyEvents.evidence })
       .from(anomalyEvents)
       .where(and(
-        entry.userId ? eq(anomalyEvents.userId, entry.userId) : sql`1=0`,
+        isNull(anomalyEvents.userId),
+        eq(anomalyEvents.anomalyType, 'brute_force_login'),
         eq(anomalyEvents.status, 'open'),
         gte(anomalyEvents.createdAt, new Date(Date.now() - 86400 * 1000))
-      ));
-    
+      ))
+      .limit(MAX_SOURCE_ROWS);
+    const recentAnomalies = recent.filter((r: { evidence: string | null }) => parseJsonObject(r.evidence).source === source).length;
+
     const baseThreshold = 10;
-    const penaltyThreshold = recentAnomalies?.count ? Math.max(5, baseThreshold - (recentAnomalies.count * 1)) : baseThreshold;
+    const penaltyThreshold = recentAnomalies ? Math.max(5, baseThreshold - recentAnomalies) : baseThreshold;
 
     const [failedLogins] = await db.select({ count: count() })
       .from(activityLogs)
       .where(and(
         eq(activityLogs.action, 'auth.login_failed'),
         eq(activityLogs.status, 'failure'),
-        or(
-          entry.userId ? eq(activityLogs.userId, entry.userId) : sql`1=0`,
-          eq(activityLogs.ipAddress, ip)
-        ),
+        eq(activityLogs.ipAddress, ip),
         gte(activityLogs.createdAt, new Date(Date.now() - 900 * 1000)) // 15 min
       ));
- 
+
     const countVal = failedLogins?.count ?? 0;
     if (countVal >= penaltyThreshold) {
       await this.createAnomaly({
-        userId: entry.userId,
+        source: { ip, deviceId },
         type: 'brute_force_login',
         severity: countVal >= baseThreshold ? 'critical' : 'high',
         title: 'Brute-Force Login Detection',
         description: `${countVal} failed attempts in 15min. IP: ${ip}`,
         triggerValue: countVal,
         thresholdValue: penaltyThreshold,
-        autoAction: 'account_flagged',
-        evidence: { ip, failedAttempts: countVal }
+        autoAction: 'source_flagged',
+        evidence: { ip, deviceId, failedAttempts: countVal }
       });
     }
   }
@@ -281,8 +293,16 @@ class AnomalyDetector {
     }
   }
 
+  /**
+   * Records an anomaly for an account (`userId`) or, for things a third party sends, for a source (`source`:
+   * client address / device id; the account stays empty). At most one open anomaly per subject and type in
+   * 5 minutes: the check and the insert run under a lock per (type, subject), in this process and in the
+   * database (several app instances), so a batch of parallel detections cannot create several (SEC-001).
+   * Auto-punishment runs after the insert is committed.
+   */
   async createAnomaly(params: {
     userId?: number;
+    source?: { ip?: string; deviceId?: string };
     type: string;
     severity: 'info' | 'warning' | 'high' | 'critical';
     title: string;
@@ -292,28 +312,38 @@ class AnomalyDetector {
     autoAction: string;
     evidence: Record<string, unknown>;
   }): Promise<void> {
-    await db.transaction(async (tx) => {
-      const [existing] = await tx.select()
+    const userId = params.userId ?? undefined;
+    const source = userId ? undefined : sourceKeyOf(params.source ?? {});
+    if (!userId && !source) return;
+    const subject = userId ? `user:${userId}` : source!;
+    const evidence = source ? { ...params.evidence, source } : params.evidence;
+
+    const inserted = await withKeyedLock<{ id: number } | null>(`anomaly|${params.type}|${subject}`, () => db.transaction(async (tx: any) => {
+      if (process.env.USE_SQLITE !== "true") {
+        await tx.execute(sql`select pg_advisory_xact_lock(${LOCK_ANOMALY}::int, hashtext(${`${params.type}|${subject}`}))`);
+      }
+      const open = await tx.select({ id: anomalyEvents.id, evidence: anomalyEvents.evidence })
         .from(anomalyEvents)
         .where(and(
-          params.userId ? eq(anomalyEvents.userId, params.userId) : isNull(anomalyEvents.userId),
+          userId ? eq(anomalyEvents.userId, userId) : isNull(anomalyEvents.userId),
           eq(anomalyEvents.anomalyType, params.type),
           eq(anomalyEvents.status, 'open'),
           gte(anomalyEvents.createdAt, new Date(Date.now() - 300 * 1000)) // 5 min dedup
-        )).limit(1);
+        )).limit(MAX_SOURCE_ROWS);
+      const existing = userId ? open[0] : open.find((r: { evidence: string | null }) => parseJsonObject(r.evidence).source === source);
 
       if (existing) {
-        anomalyLogger.deduplicated(params.type, params.userId);
-        return;
+        anomalyLogger.deduplicated(params.type, userId);
+        return null;
       }
 
-      const [inserted] = await tx.insert(anomalyEvents).values({
-        userId: params.userId,
+      const [row] = await tx.insert(anomalyEvents).values({
+        userId: userId ?? null,
         anomalyType: params.type,
         severity: params.severity,
         title: params.title,
         description: params.description,
-        evidence: JSON.stringify(params.evidence),
+        evidence: JSON.stringify(evidence),
         triggerValue: params.triggerValue,
         thresholdValue: params.thresholdValue,
         autoAction: params.autoAction,
@@ -321,21 +351,25 @@ class AnomalyDetector {
         createdAt: new Date(),
         updatedAt: new Date(),
       }).returning({ id: anomalyEvents.id });
+      return row as { id: number };
+    }));
+    if (!inserted) return;
 
-      anomalyLogger.detected(params.type, params.userId, params.severity, {
-        title: params.title,
-        description: params.description,
-        ...params.evidence,
-      });
-
-      autoPunishmentEngine.evaluate({
-        id: inserted.id,
-        userId: params.userId,
-        anomalyType: params.type,
-        severity: params.severity,
-        evidence: params.evidence || {},
-      }).catch(err => logger.error('security', 'AutoPunishment evaluation failed', err, { anomalyId: inserted.id }));
+    anomalyLogger.detected(params.type, userId, params.severity, {
+      title: params.title,
+      description: params.description,
+      ...evidence,
     });
+
+    autoPunishmentEngine.evaluate({
+      id: inserted.id,
+      userId: userId ?? null,
+      anomalyType: params.type,
+      severity: params.severity,
+      evidence,
+      ipAddress: source ? params.source?.ip ?? null : null,
+      deviceFingerprint: source ? params.source?.deviceId ?? null : null,
+    }).catch(err => logger.error('security', 'AutoPunishment evaluation failed', err, { anomalyId: inserted.id }));
   }
 }
 

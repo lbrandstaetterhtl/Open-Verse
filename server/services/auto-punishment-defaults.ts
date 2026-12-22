@@ -1,26 +1,12 @@
 import { db } from "../db";
 import { autoPunishmentRules } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 /**
  * APE-FIX [DEF-001]: Hardened Default Rules
  * Increased escalation counts and windows to prevent false positives for active users.
  */
 const DEFAULT_RULES = [
-  {
-    name: "Brute Force → Account einfrieren",
-    description: "Friert den Account bei Brute-Force-Angriff (nach 3 Vorfällen) für 1 Stunde ein",
-    isActive: 1,
-    anomalyType: "brute_force_login",
-    severityThreshold: "high",
-    action: "freeze",
-    actionDurationHours: 1, // War 2h -> 1h reicht für Mensch-Abkühlung
-    actionReason: "Ungewöhnlich viele fehlgeschlagene Login-Versuche. Account zur Sicherheit 1h eingefroren.",
-    escalateAfterCount: 3, // War 1 -> Jetzt 3 Anomalien nötig (Puffer für Tippfehler)
-    escalationWindowHours: 24, // 24h Gedächtnis
-    cooldownHours: 2,
-    createdBy: null,
-  },
   {
     name: "Kritischer Brute Force → IP-Ban",
     description: "IP-Ban bei massiven Brute-Force Attacken",
@@ -79,8 +65,21 @@ const DEFAULT_RULES = [
   },
 ];
 
+/**
+ * Former default rules that must not run any more. "Brute Force → Account einfrieren" froze the ATTACKED
+ * account: failed logins are sent by anyone for any account name, so it let anonymous users freeze any account,
+ * owners included (SEC-001). Brute force is now an anomaly about the source and acted on by the IP-ban rule.
+ * The rows stay (history, executions refer to them); they are only switched off.
+ */
+const RETIRED_RULES = ["Brute Force → Account einfrieren"];
+
 export async function seedDefaultRules(): Promise<void> {
   try {
+    for (const name of RETIRED_RULES) {
+      await db.update(autoPunishmentRules)
+        .set({ isActive: 0, updatedAt: new Date() })
+        .where(and(eq(autoPunishmentRules.name, name), eq(autoPunishmentRules.isActive, 1)));
+    }
     for (const rule of DEFAULT_RULES) {
       const results = await db.select()
         .from(autoPunishmentRules)
