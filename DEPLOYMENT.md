@@ -100,6 +100,13 @@ Das Passwort wird nie geloggt. Nach dem ersten erfolgreichen Start können die W
 
 Activity-Log, Anomalie-Erkennung und Auto-Punishment schreiben ab dieser Version tatsächlich in die Datenbank. Standardmäßig läuft das Auto-Punishment im Beobachtungsmodus (`AUTO_PUNISHMENT_DRY_RUN=true`): Es protokolliert nur, was es tun würde. Nach einer Beobachtungsphase in `.env` auf `false` stellen. Mit `AUTO_PUNISHMENT_WHITELIST=1,2` werden Nutzer-IDs von automatischen Strafen ausgenommen.
 
+### Stress-Tests (nur Staging)
+
+Die Stress-Tests im Admin-Bereich (*Security → Stress test*) laufen im selben Prozess wie die App und können
+sie lahmlegen. Sie sind deshalb standardmäßig aus und nur mit `ENABLE_STRESS_TESTS=true` verfügbar. Die
+Compose-Datei reicht die Variable bewusst nicht in den Container durch (in Produktion immer aus); auf einer
+Staging-Instanz ohne Docker in `.env` setzen.
+
 ### Nützliche Docker-Befehle
 
 ```bash
