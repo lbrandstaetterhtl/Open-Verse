@@ -1,4 +1,4 @@
-import { WebSocket } from 'ws';
+import { WebSocket, type WebSocketServer } from 'ws';
 
 /**
  * The open sockets of one user (one per browser tab), each remembered with the session it was opened with.
@@ -91,4 +91,47 @@ export function broadcastMessage(message: string) {
 
 export function sendToUser(userId: number, message: string) {
     connections.get(userId)?.send(message);
+}
+
+// SEC-019: resource limits of the realtime channel.
+/** Open sockets per account (one per browser tab); further upgrades are refused with 429. */
+export const MAX_SOCKETS_PER_USER = 10;
+/** Ping interval; a socket that has not answered the previous ping by the next one is terminated. */
+const HEARTBEAT_MS = 30_000;
+/** A client that stops reading lets the send buffer grow; beyond this it is terminated. */
+const MAX_BUFFERED_BYTES = 1024 * 1024;
+
+export function socketCount(userId: number): number {
+    return connections.get(userId)?.size ?? 0;
+}
+
+const answeredPing = new WeakMap<WebSocket, boolean>();
+
+/**
+ * Ping/pong heartbeat for every socket of `wss`: dead connections, clients that never answer pings and
+ * clients that do not read what they are sent are terminated ('close' then removes them from `connections`).
+ * `onTick` runs after each round (re-validation of the sockets' sessions).
+ */
+export function startHeartbeat(wss: WebSocketServer, onTick?: () => Promise<void>) {
+    wss.on('connection', (ws: WebSocket) => {
+        answeredPing.set(ws, true);
+        ws.on('pong', () => answeredPing.set(ws, true));
+    });
+    const timer = setInterval(() => {
+        wss.clients.forEach((ws) => {
+            if (answeredPing.get(ws) === false || ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+                ws.terminate();
+                return;
+            }
+            answeredPing.set(ws, false);
+            try {
+                ws.ping();
+            } catch {
+                ws.terminate();
+            }
+        });
+        if (onTick) void onTick();
+    }, HEARTBEAT_MS);
+    timer.unref();
+    wss.on('close', () => clearInterval(timer));
 }

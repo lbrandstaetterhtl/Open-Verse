@@ -10,7 +10,7 @@ import { staffNetworkGuard, staffNetworkAllowed } from "../middleware/staff-netw
 import { clientIpOf } from "../middleware/client-ip";
 import { staffAssetGuard, isStaffAssetPath } from "../staff-assets";
 import { storage } from "../storage";
-import { addConnection, removeConnection } from "../services/websocket";
+import { addConnection, removeConnection, socketCount, startHeartbeat, MAX_SOCKETS_PER_USER } from "../services/websocket";
 import { passwordStamp } from "../utils/password-hash";
 import { isAllowedOrigin } from "../utils/origins";
 import { banCheckMiddleware } from "../middleware/ban-check";
@@ -258,7 +258,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
             // PERF-FIX [OPT-002]: Batch fetch reactions (Prevents N+1)
             const postIds = posts.map(p => p.id);
-            const batchReactions = await storage.getContentStore().getBatchPostReactions(postIds, shadowCountScope(req));
+            const batchReactions = await storage.getContentStore().getBatchPostReactions(postIds, await shadowCountScope(req));
 
             const postsWithDetails = await Promise.all(posts.map(async (post) => {
                 const author = authorsMap.get(post.authorId);
@@ -313,6 +313,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // The server never reads client frames, so 64 KiB is plenty (the ws default would buffer up to 100 MiB).
     const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     wss.on('error', (err) => logger.error('security', "[WS] server error", err));
+    // SEC-019: heartbeat (dead / non-answering / non-reading sockets are terminated)
+    startHeartbeat(wss);
 
     httpServer.on('upgrade', (req, socket, head) => {
         // Any throw in here would be an uncaught exception, so everything is guarded.
@@ -360,6 +362,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 if (isStaffUser(user) && !(await staffNetworkAllowed(clientIpOf(app, req)))) {
                     return reject('403 Forbidden');
                 }
+                // SEC-019: bounded number of sockets per account
+                if (socketCount(user.id) >= MAX_SOCKETS_PER_USER) {
+                    return reject('429 Too Many Requests');
+                }
                 wss.handleUpgrade(req, socket, head, (ws) => {
                     wss.emit('connection', ws, req);
                 });
@@ -384,6 +390,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!userId) {
             logger.warn('security', "[WS] Connection attempted without valid session/user");
             ws.close(1008, "Unauthorized");
+            return;
+        }
+
+        // Parallel upgrades may all have passed the check above
+        if (socketCount(userId) >= MAX_SOCKETS_PER_USER) {
+            ws.close(1013, "Too many connections");
             return;
         }
 
