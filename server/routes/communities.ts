@@ -543,12 +543,15 @@ router.get("/:id/bans", isAuthenticated, async (req, res) => {
 /**
  * A report as the community's mod panel gets it. The reporter's IP address is never part of it; community
  * moderators are regular users and also do not learn who reported or which staff member handled it.
+ * `status` is the community's own decision (SEC-015: kept apart from the platform status the staff works on,
+ * which site staff see as `platformStatus`).
  */
 function communityReportView(viewerIsStaff: boolean, report: any) {
     if (!report) return report;
-    const { ipAddress: _ip, ...rest } = report;
-    if (viewerIsStaff) return rest;
-    const { reporterId: _reporter, resolvedBy: _by, resolutionTimeSeconds: _t, ...publicPart } = rest;
+    const { ipAddress: _ip, status: platformStatus, communityStatus, communityHandledBy, communityHandledAt: _at, ...rest } = report;
+    const view = { ...rest, status: communityStatus ?? "pending" };
+    if (viewerIsStaff) return { ...view, platformStatus, communityHandledBy };
+    const { reporterId: _reporter, resolvedBy: _by, resolvedAt: _resolvedAt, resolutionTimeSeconds: _t, ...publicPart } = view;
     return publicPart;
 }
 
@@ -588,11 +591,21 @@ router.patch("/:id/reports/:reportId", isAuthenticated, async (req, res) => {
         }
 
         const communityReports = await storage.getCommunityReports(communityId);
-        if (!communityReports.some(r => r.id === reportId)) {
+        const report = communityReports.find(r => r.id === reportId);
+        if (!report) {
             return fail(res, 404, "Report not found in this community");
         }
 
-        const updated = await storage.updateReportStatus(reportId, status, userId);
+        // Nobody decides on reports about their own content (SEC-015).
+        const target = report.commentId
+            ? await storage.getComment(report.commentId)
+            : await storage.getPost((report.postId ?? report.discussionId)!);
+        if (target?.authorId === userId) {
+            return fail(res, 403, "You cannot handle reports about your own content", "OWN_CONTENT");
+        }
+
+        // The community's decision is stored on its own; the platform report stays with the staff (SEC-015).
+        const updated = await storage.getCommunityStore().setCommunityReportStatus(reportId, status, userId);
         res.json(communityReportView(await canActAsCommunityStaff(req.user), updated));
     } catch (error) {
         console.error("Error updating community report:", error);

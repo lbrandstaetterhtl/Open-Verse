@@ -600,6 +600,8 @@ export class CommunityStorage {
         discussionId: row.discussion_id,
         ipAddress: row.ip_address,
         status: row.status,
+        communityStatus: row.community_status ?? null,
+        communityHandledBy: row.community_handled_by ?? null,
         createdAt: new Date(row.created_at * 1000),
       }));
     }
@@ -608,5 +610,39 @@ export class CommunityStorage {
     const communityComments = await db.select({ id: comments.id }).from(comments).where(inArray(comments.postId, postIds.length > 0 ? postIds : [-1]));
     const commentIds = communityComments.map((c: { id: number }) => c.id);
     return await db.select().from(reports).where(or(inArray(reports.postId, postIds.length > 0 ? postIds : [-1]), inArray(reports.commentId, commentIds.length > 0 ? commentIds : [-1]))).orderBy(desc(reports.createdAt));
+  }
+
+  /**
+   * Records the community moderators' decision on a report (SEC-015). Only the community_* columns change: the
+   * platform status (reports.status, resolved_by …) stays with the staff.
+   */
+  async setCommunityReportStatus(reportId: number, status: string, handledBy: number): Promise<Report | undefined> {
+    const sqlite = getSqlite();
+    if (process.env.USE_SQLITE === "true" && sqlite) {
+      sqlite
+        .prepare("UPDATE reports SET community_status = ?, community_handled_by = ?, community_handled_at = strftime('%s', 'now') WHERE id = ?")
+        .run(status, handledBy, reportId);
+      const row: any = sqlite.prepare("SELECT * FROM reports WHERE id = ?").get(reportId);
+      if (!row) return undefined;
+      return {
+        id: row.id,
+        reason: row.reason,
+        reporterId: row.reporter_id,
+        postId: row.post_id,
+        commentId: row.comment_id,
+        discussionId: row.discussion_id,
+        ipAddress: row.ip_address,
+        status: row.status,
+        communityStatus: row.community_status,
+        communityHandledBy: row.community_handled_by,
+        createdAt: new Date(row.created_at * 1000),
+      } as Report;
+    }
+    const [updated] = await db
+      .update(reports)
+      .set({ communityStatus: status, communityHandledBy: handledBy, communityHandledAt: new Date() })
+      .where(eq(reports.id, reportId))
+      .returning();
+    return updated;
   }
 }
