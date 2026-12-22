@@ -666,7 +666,8 @@
       "security_desc": "访问控制与防护。",
       "appearance": "外观",
       "appearance_desc": "主题与视觉品牌。"
-    }
+    },
+    "owner_only": "仅限所有者"
   },
   "tickets": {
     "detail": {

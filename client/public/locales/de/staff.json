@@ -666,7 +666,8 @@
       "security_desc": "Zugriffskontrolle und Schutz.",
       "appearance": "Darstellung",
       "appearance_desc": "Themes und visuelles Branding."
-    }
+    },
+    "owner_only": "Nur Inhaber"
   },
   "tickets": {
     "detail": {

@@ -7,7 +7,7 @@ import { adminUpdateUserSchema, adminUpdateReportSchema } from "@shared/schema";
 import { eq, desc, count, sql, and, or, inArray, like, getTableColumns } from "drizzle-orm";
 import { activityLogger } from "../services/activity-logger";
 import rateLimit from "express-rate-limit";
-import { SettingsService } from "../services/settings";
+import { SettingsService, MASKED_SECRET, isOwnerOnlySetting, validateSettingValue, parseIpList } from "../services/settings";
 import { bulkActionService, liftUserBanEffects, activeBanCondition, startBanExpirySweep, ownerBanLiftDenial } from "../services/bulk-action-service";
 import { bans, autoPunishmentRules, autoPunishmentExecutions, insertAutoPunishmentRuleSchema } from "@shared/schema";
 import { hasPermission, isAdmin, isOwner } from "../middleware/auth";
@@ -526,10 +526,11 @@ router.get("/logs/export", hasPermission("logs"), async (req, res) => {
 router.get("/settings", hasPermission("settings"), async (req, res) => {
     try {
         const settings = await db.select().from(adminSettings);
-        // Mask sensitive data
+        // Mask sensitive data; ownerOnly tells the settings page which values only owners can change (SEC-005)
         const safeSettings = settings.map((s: any) => ({
             ...s,
-            value: s.isSensitive ? "********" : s.value,
+            value: s.isSensitive ? MASKED_SECRET : s.value,
+            ownerOnly: isOwnerOnlySetting(s),
         }));
         res.json(safeSettings);
     } catch (error) {
@@ -541,13 +542,34 @@ router.get("/settings", hasPermission("settings"), async (req, res) => {
 router.patch("/settings/:id", hasPermission("settings"), async (req, res) => {
     try {
         const settingId = parseInt(req.params.id);
-        const { value } = req.body;
+        const value = isPlainBody(req.body) ? req.body.value : undefined;
 
         const [existing] = await db.select().from(adminSettings).where(eq(adminSettings.id, settingId));
         if (!existing) return res.status(404).send("Setting not found");
         if (existing.isReadonly) return res.status(403).send("Setting is readonly");
 
-        await SettingsService.set(req, existing.category, existing.key, value);
+        // SECURITY [SEC-005]: security, credentials, maintenance mode and the audit-trail retention are owner-only
+        const caller = req.user as any;
+        if (isOwnerOnlySetting(existing) && caller.role !== "owner") {
+            return res.status(403).json({ error: "Only owners can change this setting", code: "OWNER_ONLY_SETTING" });
+        }
+        // Saving the masked secret unchanged keeps the stored value (SettingsService.set ignores it)
+        if (existing.isSensitive && value === MASKED_SECRET) return res.json({ success: true });
+
+        // SECURITY [SEC-005]: every value is checked against its setting's type, format and range
+        const checked = validateSettingValue(existing, value);
+        if (!checked.ok) return sendValidationError(res, checked.error);
+
+        // An allowlist that does not contain the caller's own address would lock them out of the admin API
+        if (existing.category === "security" && existing.key === "admin_ip_allowlist") {
+            const list = parseIpList(checked.value);
+            const ip = (req.ip || "").replace(/^::ffff:/i, "");
+            if (list.length > 0 && !list.includes(ip)) {
+                return res.status(400).json({ error: "The allowlist must contain your own address", code: "ALLOWLIST_LOCKOUT" });
+            }
+        }
+
+        await SettingsService.set(req, existing.category, existing.key, checked.value);
         res.json({ success: true });
     } catch (error) {
         console.error("Failed to update setting:", error);

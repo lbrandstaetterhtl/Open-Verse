@@ -1,3 +1,5 @@
+import net from "node:net";
+import { z } from "zod";
 import { db } from "../db";
 import { adminSettings } from "@shared/schema";
 import { eq, and, isNull, not, like, ne } from "drizzle-orm";
@@ -11,6 +13,108 @@ export const MASKED_SECRET = "********";
 
 const SMTP_PASSWORD_DESCRIPTION = "Password or API key for the SMTP server. Stored encrypted (key derived from SESSION_SECRET) and never shown again; changing SESSION_SECRET requires entering it again. Currently not used: email is sent via SENDGRID_API_KEY.";
 const OLD_SMTP_PASSWORD_DESCRIPTION = "Password or API Key for the SMTP server. This value is encrypted and hidden.";
+
+/* ------------------------------------------------------------------------------------------------------------
+ * SEC-005: every setting value is validated by its own rule before it is stored, and settings that control
+ * access, security or the audit trail are owner-only. Values are stored as the canonical text the readers expect.
+ * ---------------------------------------------------------------------------------------------------------- */
+
+const NO_CONTROL = (s: string) => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s);
+
+/** "true"/"false" (or a JSON boolean) → "true"/"false". */
+const boolValue = z.union([z.boolean(), z.enum(["true", "false"])]).transform((v) => String(v));
+
+/** An integer (number or decimal text) inside [min, max] (or one of `also`) → its decimal text. */
+const intValue = (min: number, max: number, also: number[] = []) =>
+  z.union([z.number(), z.string().trim().regex(/^-?\d{1,12}$/)])
+    .transform((v) => Number(v))
+    .refine((n) => Number.isSafeInteger(n) && ((n >= min && n <= max) || also.includes(n)), {
+      message: `Must be a whole number from ${min} to ${max}${also.length ? ` (or ${also.join(", ")})` : ""}`,
+    })
+    .transform((n) => String(n));
+
+/** Single-line (or with `multiline`, multi-line) text of at most `max` characters, trimmed. */
+const textValue = (max: number, min = 0, multiline = false) =>
+  z.string().trim().min(min).max(max)
+    .refine((s) => NO_CONTROL(s) && (multiline || !/[\r\n]/.test(s)), { message: "Invalid characters" });
+
+const emailValue = z.union([z.literal(""), z.string().trim().max(254).email()]);
+const hostnameValue = z.string().trim().max(253).regex(/^[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$/, {
+  message: "Invalid host name",
+});
+
+/** Comma/space-separated IP addresses (the allowlist compares exact addresses) → "a, b". Empty = off. */
+const ipListValue = z.string().max(2000).transform((raw, ctx) => {
+  const list = raw.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  if (list.length > 50) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "At most 50 addresses" });
+    return z.NEVER;
+  }
+  const invalid = list.find((ip) => net.isIP(ip.replace(/^::ffff:/i, "")) === 0);
+  if (invalid !== undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Only IP addresses are allowed" });
+    return z.NEVER;
+  }
+  return Array.from(new Set(list)).join(", ");
+});
+
+/** The addresses of a stored admin_ip_allowlist value (same parsing as the allowlist check). */
+export const parseIpList = (raw: unknown): string[] =>
+  String(raw ?? "").split(/[\s,]+/).map((x) => x.trim().replace(/^::ffff:/i, "")).filter(Boolean);
+
+type SettingRule = { schema: z.ZodType<string, z.ZodTypeDef, unknown>; ownerOnly?: boolean };
+
+/** Rules per "category.key". Settings without a rule fall back to their valueType (and are owner-only). */
+export const SETTING_RULES: Record<string, SettingRule> = {
+  "general.site_name": { schema: textValue(100, 1) },
+  "general.site_description": { schema: textValue(500, 0, true) },
+  "general.maintenance_mode": { schema: boolValue, ownerOnly: true },
+  "general.support_email": { schema: emailValue },
+  "users.registration_enabled": { schema: boolValue },
+  "users.require_email_verification": { schema: boolValue },
+  "users.default_user_karma": { schema: intValue(-1000, 1000) },
+  "users.max_usernames_per_ip": { schema: intValue(1, 1000) },
+  "content.ai_generation_enabled": { schema: boolValue },
+  "content.max_upload_size_mb": { schema: intValue(1, 100) },
+  "content.post_cooldown_seconds": { schema: intValue(0, 86_400) },
+  "content.profanity_filter_enabled": { schema: boolValue },
+  "security.session_timeout_minutes": { schema: intValue(5, 43_200, [0]), ownerOnly: true },
+  "security.max_login_attempts": { schema: intValue(3, 100), ownerOnly: true },
+  "security.admin_ip_allowlist": { schema: ipListValue, ownerOnly: true },
+  // Retention deletes the audit trail: at least 30 days (0 = keep forever).
+  "security.data_retention_days": { schema: intValue(30, 3650, [0]), ownerOnly: true },
+  "email.smtp_host": { schema: z.union([z.literal(""), hostnameValue]), ownerOnly: true },
+  "email.smtp_port": { schema: intValue(1, 65_535), ownerOnly: true },
+  "email.smtp_user": { schema: textValue(254), ownerOnly: true },
+  "email.smtp_password": { schema: z.string().max(1024).refine(NO_CONTROL, { message: "Invalid characters" }), ownerOnly: true },
+  "appearance.theme": { schema: z.string().trim().min(1).max(50).regex(/^[A-Za-z0-9_-]+$/, { message: "Invalid theme name" }) },
+  "appearance.custom_footer_text": { schema: textValue(500) },
+};
+
+const OWNER_ONLY_CATEGORIES = new Set(["security", "email", "system"]);
+
+function ruleFor(setting: { category: string; key: string; valueType: string | null }): SettingRule {
+  const rule = SETTING_RULES[`${setting.category}.${setting.key}`];
+  if (rule) return rule;
+  const schema = setting.valueType === "boolean" ? boolValue
+    : setting.valueType === "integer" ? intValue(-1_000_000, 1_000_000)
+    : textValue(setting.valueType === "text" ? 2000 : 500, 0, setting.valueType === "text");
+  return { schema, ownerOnly: true };
+}
+
+/** Whether only owners may change this setting (security, email credentials, maintenance, unknown settings). */
+export function isOwnerOnlySetting(setting: { category: string; key: string; valueType: string | null; isSensitive?: number | null }): boolean {
+  return !!ruleFor(setting).ownerOnly || OWNER_ONLY_CATEGORIES.has(setting.category) || !!setting.isSensitive;
+}
+
+/** The canonical text to store, or the validation error (zod) for a 400 answer. */
+export function validateSettingValue(
+  setting: { category: string; key: string; valueType: string | null },
+  value: unknown,
+): { ok: true; value: string } | { ok: false; error: z.ZodError } {
+  const parsed = ruleFor(setting).schema.safeParse(value);
+  return parsed.success ? { ok: true, value: parsed.data } : { ok: false, error: parsed.error };
+}
 
 /* FEATURE [AS-003]: Admin Settings – Implementation of the central settings service. */
 export class SettingsService {

@@ -35,5 +35,7 @@
   "you_cannot_change_sanctions_on_your_own_account": "You cannot change sanctions on your own account",
   "you_cannot_lift_sanctions_on_your_own_account": "You cannot lift sanctions on your own account",
   "you_cannot_act_on_an_admin_who_holds_permissions": "You cannot act on an admin who holds permissions you do not have",
-  "only_owners_can_lift_a_ban_placed_by_an_owner": "Only owners can lift a ban placed by an owner"
+  "only_owners_can_lift_a_ban_placed_by_an_owner": "Only owners can lift a ban placed by an owner",
+  "only_owners_can_change_this_setting": "Only owners can change this setting",
+  "the_allowlist_must_contain_your_own_address": "The allowlist must contain your own address"
 }

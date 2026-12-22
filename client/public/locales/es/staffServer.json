@@ -35,5 +35,7 @@
   "you_cannot_change_sanctions_on_your_own_account": "No puedes modificar las sanciones de tu propia cuenta",
   "you_cannot_lift_sanctions_on_your_own_account": "No puedes levantar las sanciones de tu propia cuenta",
   "you_cannot_act_on_an_admin_who_holds_permissions": "No puedes actuar sobre un administrador que tiene permisos que tú no tienes",
-  "only_owners_can_lift_a_ban_placed_by_an_owner": "Solo los propietarios pueden levantar un bloqueo impuesto por un propietario"
+  "only_owners_can_lift_a_ban_placed_by_an_owner": "Solo los propietarios pueden levantar un bloqueo impuesto por un propietario",
+  "only_owners_can_change_this_setting": "Solo los propietarios pueden cambiar este ajuste",
+  "the_allowlist_must_contain_your_own_address": "La lista de permitidos debe contener tu propia dirección"
 }

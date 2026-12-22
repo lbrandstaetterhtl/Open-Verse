@@ -14,7 +14,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/queryClient";
-import type { AdminSetting } from "@shared/schema";
+import { useAuth } from "@/hooks/use-auth";
+import type { AdminSetting as AdminSettingRow } from "@shared/schema";
+
+/** GET /api/admin/settings adds whether only owners may change the setting (security, credentials, maintenance). */
+type AdminSetting = AdminSettingRow & { ownerOnly?: boolean };
 
 import { useDateLocale } from "@/lib/date-locale";
 /* FEATURE [AS-007]: Admin Settings – Frontend implementation. */
@@ -35,6 +39,8 @@ export default function AdminSettingsPage() {
   const [activeCategory, setActiveCategory] = useState("general");
   const [search, setSearch] = useState("");
   const [showSensitive, setShowSensitive] = useState<Record<number, boolean>>({});
+  const { user } = useAuth();
+  const isOwner = user?.role === "owner";
 
   const { data: settings, isLoading } = useQuery<AdminSetting[]>({
     queryKey: ["/api/admin/settings"],
@@ -138,6 +144,7 @@ export default function AdminSettingsPage() {
                                 </label>
                                 {Boolean(setting.isSensitive) && <div className="ov-chip ov-chip-star h-5 px-2 text-[11px]">{t("staff:admin_settings.sensitive", "Sensitive")}</div>}
                                 {Boolean(setting.isReadonly) && <div className="ov-chip h-5 px-2 text-[11px]">{t("staff:admin_settings.readonly", "Read-only")}</div>}
+                                {Boolean(setting.ownerOnly) && <div className="ov-chip h-5 px-2 text-[11px]">{t("staff:admin_settings.owner_only", "Owners only")}</div>}
                              </div>
                              <p className="text-xs text-muted-foreground font-medium max-w-md">{setting.description || t("staff:admin_settings.no_description", "No description provided for this configuration value.")}</p>
                              <div className="flex items-center gap-4 pt-2">
@@ -152,7 +159,7 @@ export default function AdminSettingsPage() {
                           </div>
                           
                           <div className="shrink-0 flex items-center justify-end">
-                             {setting.isReadonly ? (
+                             {setting.isReadonly || (setting.ownerOnly && !isOwner) ? (
                                <div className="bg-muted py-2 px-4 rounded-sm border border-border font-data text-xs font-semibold text-muted-foreground">
                                  {setting.value}
                                 </div>

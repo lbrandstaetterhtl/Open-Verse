@@ -666,7 +666,8 @@
       "security_desc": "Controllo degli accessi e protezione.",
       "appearance": "Aspetto",
       "appearance_desc": "Temi e identità visiva."
-    }
+    },
+    "owner_only": "Solo proprietari"
   },
   "tickets": {
     "detail": {
