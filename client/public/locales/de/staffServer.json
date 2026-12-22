@@ -39,5 +39,8 @@
   "only_owners_can_change_this_setting": "Nur Inhaber können diese Einstellung ändern",
   "the_allowlist_must_contain_your_own_address": "Die Freigabeliste muss deine eigene Adresse enthalten",
   "rules_with_sanctions_need_the_users_and_securit": "Regeln mit Sanktionen erfordern die Rechte „Benutzer“ und „Sicherheit“",
-  "stress_tests_are_disabled_on_this_server": "Stresstests sind auf diesem Server deaktiviert"
+  "stress_tests_are_disabled_on_this_server": "Stresstests sind auf diesem Server deaktiviert",
+  "you_cannot_ban_your_own_address": "Deine eigene Adresse kannst du nicht sperren",
+  "this_address_was_recently_used_by_staff_you_cann": "Diese Adresse wurde kürzlich von Teammitgliedern genutzt, die du nicht sperren kannst",
+  "you_cannot_ban_your_own_device": "Dein eigenes Gerät kannst du nicht sperren"
 }

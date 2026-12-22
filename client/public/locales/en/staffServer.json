@@ -39,5 +39,8 @@
   "only_owners_can_change_this_setting": "Only owners can change this setting",
   "the_allowlist_must_contain_your_own_address": "The allowlist must contain your own address",
   "rules_with_sanctions_need_the_users_and_securit": "Rules with sanctions need the users and security permissions",
-  "stress_tests_are_disabled_on_this_server": "Stress tests are disabled on this server"
+  "stress_tests_are_disabled_on_this_server": "Stress tests are disabled on this server",
+  "you_cannot_ban_your_own_address": "You cannot ban your own address",
+  "this_address_was_recently_used_by_staff_you_cann": "This address was recently used by staff you cannot ban",
+  "you_cannot_ban_your_own_device": "You cannot ban your own device"
 }

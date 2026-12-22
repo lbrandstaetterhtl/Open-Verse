@@ -39,5 +39,8 @@
   "only_owners_can_change_this_setting": "Seuls les propriétaires peuvent modifier ce paramètre",
   "the_allowlist_must_contain_your_own_address": "La liste d'autorisation doit contenir ta propre adresse",
   "rules_with_sanctions_need_the_users_and_securit": "Les règles avec sanctions nécessitent les droits utilisateurs et sécurité",
-  "stress_tests_are_disabled_on_this_server": "Les tests de charge sont désactivés sur ce serveur"
+  "stress_tests_are_disabled_on_this_server": "Les tests de charge sont désactivés sur ce serveur",
+  "you_cannot_ban_your_own_address": "Tu ne peux pas bannir ta propre adresse",
+  "this_address_was_recently_used_by_staff_you_cann": "Cette adresse a été utilisée récemment par des membres de l'équipe que tu ne peux pas bannir",
+  "you_cannot_ban_your_own_device": "Tu ne peux pas bannir ton propre appareil"
 }
