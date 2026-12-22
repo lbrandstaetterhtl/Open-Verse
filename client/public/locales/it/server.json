@@ -258,5 +258,6 @@
   "website_must_be_an_http_s_url": "Il sito web deve essere un URL http(s)",
   "too_many_attempts_please_try_again_later": "Troppi tentativi, riprova più tardi",
   "too_many_uploads_please_wait_a_few_minutes": "Troppi caricamenti, attendi qualche minuto",
-  "file_too_large_max_5_mb": "File troppo grande (max. 5 MB)"
+  "file_too_large_max_5_mb": "File troppo grande (max. 5 MB)",
+  "you_cannot_delete_this_content": "Non puoi eliminare questo contenuto"
 }

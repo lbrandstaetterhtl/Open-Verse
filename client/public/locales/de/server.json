@@ -258,5 +258,6 @@
   "website_must_be_an_http_s_url": "Die Website muss eine http(s)-URL sein",
   "too_many_attempts_please_try_again_later": "Zu viele Versuche, bitte versuche es später erneut",
   "too_many_uploads_please_wait_a_few_minutes": "Zu viele Uploads, bitte warte ein paar Minuten",
-  "file_too_large_max_5_mb": "Datei zu groß (max. 5 MB)"
+  "file_too_large_max_5_mb": "Datei zu groß (max. 5 MB)",
+  "you_cannot_delete_this_content": "Diesen Inhalt kannst du nicht löschen"
 }
